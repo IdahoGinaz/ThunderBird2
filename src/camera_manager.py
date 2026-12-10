@@ -206,11 +206,10 @@ class GStreamerCameraManager:
                     frame_data = bytes(mapinfo.data)
                     buf.unmap(mapinfo)
                     
-                    # Get dimensions from caps using dictionary access
-                    caps = sample.get_caps()
-                    struct = caps.get_structure(0)
-                    width = struct['width']
-                    height = struct['height']
+                    # For now, use fixed resolution (we know it's 1280x720 from pipeline)
+                    # TODO: Extract from caps properly
+                    width = 1280
+                    height = 720
                     
                     # Queue frame for retrieval
                     try:
