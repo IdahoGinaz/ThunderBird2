@@ -203,7 +203,6 @@ class GStreamerCameraManager:
         """Process a frame pulled from appsink."""
         try:
             if not sample:
-                logger.debug("Sample is None")
                 return
             
             buf = sample.get_buffer()
@@ -220,22 +219,16 @@ class GStreamerCameraManager:
                 
                 # Determine format: 3686400 bytes = 1280*720*4 (RGBA), or we could have RGB
                 bytes_per_pixel = len(frame_data) // (width * height)
-                logger.debug(f"Frame data size: {len(frame_data)}, bytes per pixel: {bytes_per_pixel}")
                 
                 # Queue frame for retrieval
                 try:
                     self.frame_queue.put_nowait((frame_data, width, height, bytes_per_pixel))
-                    logger.info(f"Queued frame: {width}x{height} ({len(frame_data)} bytes, {bytes_per_pixel}bpp)")
                 except queue.Full:
-                    logger.debug("Frame queue full, dropping frame")
-                except Exception as e:
-                    logger.warning(f"Error putting frame in queue: {e}")
+                    pass  # Drop if queue full
             else:
                 logger.warning("Failed to map buffer")
         except Exception as e:
             logger.warning(f"Frame processing error: {e}")
-            import traceback
-            logger.debug(traceback.format_exc())
     
     def _on_error(self, bus, message):
         """Handle GStreamer error messages."""
