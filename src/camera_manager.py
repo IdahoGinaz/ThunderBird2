@@ -206,10 +206,7 @@ class GStreamerCameraManager:
                 logger.debug("Sample is None")
                 return
             
-            logger.debug(f"Processing sample: {sample}")
-            
             buf = sample.get_buffer()
-            logger.debug(f"Got buffer: {buf}")
             
             # Get frame data
             result, mapinfo = buf.map(Gst.MapFlags.READ)
@@ -221,10 +218,14 @@ class GStreamerCameraManager:
                 width = 1280
                 height = 720
                 
+                # Determine format: 3686400 bytes = 1280*720*4 (RGBA), or we could have RGB
+                bytes_per_pixel = len(frame_data) // (width * height)
+                logger.debug(f"Frame data size: {len(frame_data)}, bytes per pixel: {bytes_per_pixel}")
+                
                 # Queue frame for retrieval
                 try:
-                    self.frame_queue.put_nowait((frame_data, width, height))
-                    logger.info(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
+                    self.frame_queue.put_nowait((frame_data, width, height, bytes_per_pixel))
+                    logger.info(f"Queued frame: {width}x{height} ({len(frame_data)} bytes, {bytes_per_pixel}bpp)")
                 except queue.Full:
                     logger.debug("Frame queue full, dropping frame")
                 except Exception as e:
@@ -378,21 +379,34 @@ class CameraManager:
         """
         Get a frame for Motion JPEG/RTSP output.
         
-        Returns (frame_data, width, height) tuple or None if no frame.
+        Returns JPEG bytes or None if no frame.
         """
         if not self.use_gstreamer:
             return None
         
         try:
-            frame_data, width, height = self.gst_manager.frame_queue.get(timeout=timeout)
-            # Convert RGB to JPEG for output
+            frame_data, width, height, bytes_per_pixel = self.gst_manager.frame_queue.get(timeout=timeout)
+            # Convert to JPEG for output
             if OPENCV_AVAILABLE:
                 import numpy as np
-                frame_array = np.frombuffer(frame_data, dtype=np.uint8).reshape((height, width, 3))
-                _, jpeg = cv2.imencode('.jpg', cv2.cvtColor(frame_array, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 70])
+                # Handle RGBA or RGB
+                if bytes_per_pixel == 4:
+                    frame_array = np.frombuffer(frame_data, dtype=np.uint8).reshape((height, width, 4))
+                    # Drop alpha channel and convert RGB to BGR for OpenCV
+                    frame_bgr = cv2.cvtColor(frame_array[:, :, :3], cv2.COLOR_RGB2BGR)
+                else:  # bytes_per_pixel == 3
+                    frame_array = np.frombuffer(frame_data, dtype=np.uint8).reshape((height, width, 3))
+                    frame_bgr = cv2.cvtColor(frame_array, cv2.COLOR_RGB2BGR)
+                
+                _, jpeg = cv2.imencode('.jpg', frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 return jpeg.tobytes()
             return frame_data
-        except:
+        except queue.Empty:
+            return None
+        except Exception as e:
+            logger.warning(f"Error converting frame to JPEG: {e}")
+            return None
+    
             return None
     
     def get_gst_manager(self):
