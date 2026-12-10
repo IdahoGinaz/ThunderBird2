@@ -143,6 +143,9 @@ class GStreamerCameraManager:
             if self.frame_sink:
                 self.frame_sink.connect("new-sample", self._on_frame)
                 logger.info("Appsink frame handler connected")
+                logger.info(f"Appsink properties: emit-signals={self.frame_sink.get_property('emit-signals')}, max-buffers={self.frame_sink.get_property('max-buffers')}")
+            else:
+                logger.warning("No appsink found - frames won't be captured")
             
             # Start pipeline
             ret = self.pipeline.set_state(Gst.State.PLAYING)
@@ -186,10 +189,13 @@ class GStreamerCameraManager:
                     # Queue frame for retrieval
                     try:
                         self.frame_queue.put_nowait((frame_data, width, height))
+                        logger.debug(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
                     except:
                         pass  # Drop if queue full
+            else:
+                logger.warning("No sample available from appsink")
         except Exception as e:
-            logger.debug(f"Frame extraction error: {e}")
+            logger.warning(f"Frame extraction error: {e}")
         
         return Gst.FlowReturn.OK
     
