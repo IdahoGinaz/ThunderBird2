@@ -206,11 +206,11 @@ class GStreamerCameraManager:
                     frame_data = bytes(mapinfo.data)
                     buf.unmap(mapinfo)
                     
-                    # Get dimensions from caps
+                    # Get dimensions from caps using dictionary access
                     caps = sample.get_caps()
                     struct = caps.get_structure(0)
-                    width = struct.get_value('width')
-                    height = struct.get_value('height')
+                    width = struct['width']
+                    height = struct['height']
                     
                     # Queue frame for retrieval
                     try:
