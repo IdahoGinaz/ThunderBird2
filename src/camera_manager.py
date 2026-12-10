@@ -14,6 +14,7 @@ import logging
 import threading
 import queue
 import time
+import subprocess
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
@@ -283,6 +284,24 @@ class CameraDevice:
             
             self.fps = fps
             
+            # For Arducam cameras, pre-initialize with v4l2-ctl to set proper format
+            # This prevents green screen artifacts and ensures correct initialization
+            is_arducam = self.product_id == "0261" and self.vendor_id == "0c45"
+            if is_arducam:
+                try:
+                    import subprocess
+                    # Set MJPEG format which is native to Arducam
+                    subprocess.run(
+                        ["v4l2-ctl", "-d", self.device_path, 
+                         "-c", "contrast=50,saturation=50,brightness=50",
+                         "--set-fmt-video=width={},height={},pixelformat=MJPG".format(self.width, self.height)],
+                        capture_output=True,
+                        timeout=2
+                    )
+                    logger.debug(f"Pre-initialized Arducam {self.device_path} with v4l2-ctl")
+                except Exception as e:
+                    logger.warning(f"v4l2-ctl pre-init failed for {self.device_path}: {e}")
+            
             # Try to open camera via OpenCV using device path
             # OpenCV supports 'v4l2:/path/to/device' on Linux
             self.capture = cv2.VideoCapture(self.device_path)
@@ -295,6 +314,10 @@ class CameraDevice:
             self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             self.capture.set(cv2.CAP_PROP_FPS, self.fps)
+            
+            # For Arducam, also set the backend codec hint
+            if is_arducam:
+                self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
             
             # Verify settings were applied
             actual_width = int(self.capture.get(cv2.CAP_PROP_FRAME_WIDTH))
