@@ -145,70 +145,41 @@ class ThunderBird2:
         logger.info("ThunderBird2 stopped")
     
     def run(self):
-        """Main event loop - capture, switch views, encode, output."""
+        """
+        Main event loop - in GStreamer mode, frames flow through pipeline automatically.
+        Our job is just to handle camera switching and monitor the pipeline.
+        """
         logger.info("Entering main event loop")
-        logger.info("Frame loop starting - will capture from camera queue...")
+        logger.info("GStreamer pipeline is running - all cameras feeding to selector")
         
         try:
-            frame_count = 0
             loop_count = 0
-            last_stats_time = time.time()
+            last_active_camera = None
             last_log_time = time.time()
-            
-            # Buffer of most recent frame from each camera to avoid waiting
-            last_frame_per_camera = {}
             
             while self.is_running:
                 loop_count += 1
                 
-                # Log progress every 50 loops (~2.5 seconds at 20 loops/sec)
-                if loop_count % 50 == 0:
-                    logger.info(f"Loop count: {loop_count}, Frames sent: {frame_count}")
-                
                 try:
-                    # Step 1: Get the active camera based on input signals
-                    # Use timeout to allow Ctrl+C to be responsive
+                    # In GStreamer mode, camera_manager.get_frame() always returns None
+                    # (frames flow through GStreamer pipeline, not through Python)
+                    # Our job: just switch cameras based on input
+                    
                     active_camera = self.view_logic.get_active_camera()
                     
-                    # Step 2: Drain queue and buffer most recent frame from each camera
-                    # This allows us to always have a fresh frame ready without blocking
-                    while True:
-                        frame = self.camera_manager.get_frame(timeout=0.001)
-                        if frame is None:
-                            break
-                        last_frame_per_camera[frame.camera_id] = frame
+                    # If camera changed, switch it
+                    if active_camera != last_active_camera:
+                        self.camera_manager.set_active_camera(active_camera)
+                        last_active_camera = active_camera
                     
-                    # Step 3: Use the most recent frame from active camera if available
-                    frame = last_frame_per_camera.get(active_camera)
+                    # Log periodically for debugging
+                    if loop_count % 100 == 0:
+                        elapsed = time.time() - last_log_time
+                        logger.info(f"Loop {loop_count}, active_camera={active_camera}, {elapsed:.1f}s elapsed")
+                        last_log_time = time.time()
                     
-                    if frame is None:
-                        # No frame from active camera yet, skip this iteration
-                        time.sleep(0.002)
-                        continue
-                    
-                    # Step 4: Send frame to all outputs
-                    # frame.data is already JPEG encoded by camera_manager
-                    success = self.output_manager.send_frame(
-                        frame.data,
-                        frame.width,
-                        frame.height,
-                        frame.fps
-                    )
-                    
-                    frame_count += 1
-                    if not success:
-                        logger.warning(f"Frame {frame_count} failed to send to any output")
-                    
-                    # Print stats every 300 frames (~10 seconds at 30fps)
-                    if frame_count % 300 == 0:
-                        self.output_manager.print_stats()
-                    
-                    # Also log stats periodically for debugging
-                    if frame_count > 0 and frame_count % 50 == 0:
-                        elapsed = time.time() - last_stats_time
-                        fps = 50 / elapsed if elapsed > 0 else 0
-                        logger.info(f"Frame {frame_count} sent ({fps:.1f} fps) - active_camera={active_camera}")
-                        last_stats_time = time.time()
+                    # Small sleep to prevent busy-waiting
+                    time.sleep(0.01)
                 
                 except KeyboardInterrupt:
                     logger.info("Keyboard interrupt caught in loop")
