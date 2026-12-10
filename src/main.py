@@ -162,51 +162,57 @@ class ThunderBird2:
                 if loop_count % 50 == 0:
                     logger.info(f"Loop count: {loop_count}, Frames sent: {frame_count}")
                 
-                # Step 1: Get the active camera based on input signals
-                active_camera = self.view_logic.get_active_camera()
+                try:
+                    # Step 1: Get the active camera based on input signals
+                    # Use timeout to allow Ctrl+C to be responsive
+                    active_camera = self.view_logic.get_active_camera()
+                    
+                    # Step 2: Capture frames from queue until we get one from the active camera
+                    # (frames from all cameras are in the same queue)
+                    frame = None
+                    attempts = 0
+                    max_attempts = 10  # Prevent infinite loop
+                    
+                    while attempts < max_attempts:
+                        frame = self.camera_manager.get_frame(timeout=0.05)
+                        if frame is None:
+                            break
+                        if frame.camera_id == active_camera:
+                            break
+                        attempts += 1
+                    
+                    if frame is None or frame.camera_id != active_camera:
+                        # No frame from active camera yet, skip this iteration
+                        time.sleep(0.01)
+                        continue
+                    
+                    # Step 3: Send frame to all outputs
+                    # frame.data is already JPEG encoded by camera_manager
+                    success = self.output_manager.send_frame(
+                        frame.data,
+                        frame.width,
+                        frame.height,
+                        frame.fps
+                    )
+                    
+                    frame_count += 1
+                    if not success:
+                        logger.warning(f"Frame {frame_count} failed to send to any output")
+                    
+                    # Print stats every 300 frames (~10 seconds at 30fps)
+                    if frame_count % 300 == 0:
+                        self.output_manager.print_stats()
+                    
+                    # Also log stats periodically for debugging
+                    if frame_count > 0 and frame_count % 50 == 0:
+                        elapsed = time.time() - last_stats_time
+                        fps = 50 / elapsed if elapsed > 0 else 0
+                        logger.info(f"Frame {frame_count} sent ({fps:.1f} fps) - active_camera={active_camera}")
+                        last_stats_time = time.time()
                 
-                # Step 2: Capture frames from queue until we get one from the active camera
-                # (frames from all cameras are in the same queue)
-                frame = None
-                attempts = 0
-                max_attempts = 10  # Prevent infinite loop
-                
-                while attempts < max_attempts:
-                    frame = self.camera_manager.get_frame(timeout=0.05)
-                    if frame is None:
-                        break
-                    if frame.camera_id == active_camera:
-                        break
-                    attempts += 1
-                
-                if frame is None or frame.camera_id != active_camera:
-                    # No frame from active camera yet, skip this iteration
-                    time.sleep(0.01)
-                    continue
-                
-                # Step 3: Send frame to all outputs
-                # frame.data is already JPEG encoded by camera_manager
-                success = self.output_manager.send_frame(
-                    frame.data,
-                    frame.width,
-                    frame.height,
-                    frame.fps
-                )
-                
-                frame_count += 1
-                if not success:
-                    logger.warning(f"Frame {frame_count} failed to send to any output")
-                
-                # Print stats every 300 frames (~10 seconds at 30fps)
-                if frame_count % 300 == 0:
-                    self.output_manager.print_stats()
-                
-                # Also log stats periodically for debugging
-                if frame_count > 0 and frame_count % 50 == 0:
-                    elapsed = time.time() - last_stats_time
-                    fps = 50 / elapsed if elapsed > 0 else 0
-                    logger.info(f"Frame {frame_count} sent ({fps:.1f} fps) - active_camera={active_camera}")
-                    last_stats_time = time.time()
+                except KeyboardInterrupt:
+                    logger.info("Keyboard interrupt caught in loop")
+                    raise
         
         except KeyboardInterrupt:
             logger.info("Received interrupt signal")
