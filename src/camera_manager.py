@@ -87,11 +87,15 @@ class CameraManager:
             return False
         
         # Map device paths to expected camera types
-        # Device indices are hardware-dependent and can change with USB enumeration
+        # Based on v4l2-ctl --list-devices output:
+        # - /dev/video0: Logitech C270 (main capture device)
+        # - /dev/video2: Arducam 1080P (port 1.2.4.4.2) (main capture device)
+        # - /dev/video6: Arducam 1080P (port 1.2.4.4.3) (main capture device)
+        # NOTE: Other video devices (video1, 3-5, 7-9, etc) are ISP/metadata streams
         camera_configs = [
-            ("/dev/video0", "0c45", "0261"),  # Arducam 1080P #1
-            ("/dev/video4", "0c45", "0261"),  # Arducam 1080P #2
-            ("/dev/video8", "0513", "0318"),  # Logitech C270
+            ("/dev/video0", "046d", "0825"),  # Logitech C270
+            ("/dev/video2", "0c45", "0261"),  # Arducam 1080P #1
+            ("/dev/video6", "0c45", "0261"),  # Arducam 1080P #2
         ]
         
         camera_id = 0

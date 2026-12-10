@@ -98,22 +98,51 @@ class CameraInfo:
 
 def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
     """
-    Enumerate USB cameras using lsusb and v4l2-ctl.
+    Enumerate USB cameras using v4l2-ctl --list-devices.
     Returns dict mapping /dev/videoX to {vendor_id, product_id, name}.
+    Filters to only actual capture devices (skips metadata/ISP streams).
     """
     cameras = {}
     
     try:
-        # Get list of video devices using glob instead of shell
-        from glob import glob
-        video_devices = sorted(glob("/dev/video*"))
+        # Use v4l2-ctl --list-devices to get device mapping
+        result = subprocess.run(
+            ["v4l2-ctl", "--list-devices"],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
         
-        if not video_devices:
-            logging.warning("No /dev/video* devices found")
+        if result.returncode != 0:
+            logging.warning("v4l2-ctl --list-devices failed")
             return cameras
         
+        # Parse output: device name followed by /dev/videoX devices
+        lines = result.stdout.strip().split("\n")
+        current_device = None
+        video_devices = []
+        
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            
+            # Lines starting with /dev/ are device paths
+            if line.startswith("/dev/video"):
+                # Keep track of first video device for each USB camera
+                # (the first one is usually the main capture device)
+                if current_device is None:
+                    video_devices.append(line)
+                current_device = line
+            else:
+                # Non-device lines are camera names
+                # Reset for next camera
+                current_device = None
+        
+        logging.info(f"Found {len(video_devices)} video device(s)")
+        
     except Exception as e:
-        logging.warning(f"Could not enumerate /dev/video* devices: {e}")
+        logging.warning(f"Could not enumerate devices: {e}")
         return cameras
     
     # For each video device, try to get USB info
