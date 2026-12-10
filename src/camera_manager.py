@@ -203,9 +203,14 @@ class GStreamerCameraManager:
         """Process a frame pulled from appsink."""
         try:
             if not sample:
+                logger.debug("Sample is None")
                 return
             
+            logger.debug(f"Processing sample: {sample}")
+            
             buf = sample.get_buffer()
+            logger.debug(f"Got buffer: {buf}")
+            
             # Get frame data
             result, mapinfo = buf.map(Gst.MapFlags.READ)
             if result:
@@ -219,11 +224,17 @@ class GStreamerCameraManager:
                 # Queue frame for retrieval
                 try:
                     self.frame_queue.put_nowait((frame_data, width, height))
-                    logger.debug(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
-                except:
-                    pass  # Drop if queue full
+                    logger.info(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
+                except queue.Full:
+                    logger.debug("Frame queue full, dropping frame")
+                except Exception as e:
+                    logger.warning(f"Error putting frame in queue: {e}")
+            else:
+                logger.warning("Failed to map buffer")
         except Exception as e:
             logger.warning(f"Frame processing error: {e}")
+            import traceback
+            logger.debug(traceback.format_exc())
     
     def _on_error(self, bus, message):
         """Handle GStreamer error messages."""
