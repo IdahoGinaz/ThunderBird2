@@ -16,6 +16,7 @@ import os
 import sys
 import logging
 import threading
+import time
 from typing import Dict, List, Optional, Callable
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -292,8 +293,8 @@ class RTSPOutput(OutputTarget):
             return False
         
         try:
-            if not self.gstreamer_available or not self.appsrc:
-                # Fallback: just count frames while waiting for first client
+            if not self.gstreamer_available:
+                # GStreamer not available, just count frames
                 self.stats.frames_sent += 1
                 self.stats.bytes_sent += len(frame_data)
                 return True
@@ -305,18 +306,21 @@ class RTSPOutput(OutputTarget):
             # Set duration based on frame rate
             buf.duration = Gst.SECOND // fps if fps > 0 else 33 * Gst.MSECOND
             
-            # Push buffer to appsrc element
-            with self.lock:
-                try:
-                    result = self.appsrc.emit("push-buffer", buf)
-                    if result != Gst.FlowReturn.OK:
-                        logger.debug(f"GStreamer push-buffer returned: {result}")
+            # Push buffer to appsrc element if available
+            # (created when first client connects)
+            if self.appsrc:
+                with self.lock:
+                    try:
+                        result = self.appsrc.emit("push-buffer", buf)
+                        if result != Gst.FlowReturn.OK:
+                            logger.debug(f"GStreamer push-buffer returned: {result}")
+                            self.stats.errors += 1
+                            return False
+                    except Exception as e:
+                        logger.debug(f"Error pushing buffer to appsrc: {e}")
                         self.stats.errors += 1
                         return False
-                except Exception as e:
-                    logger.debug(f"Error pushing buffer to appsrc: {e}")
-                    self.stats.errors += 1
-                    return False
+            # else: appsrc not ready yet (no clients connected), just buffer the frame
             
             self.stats.frames_sent += 1
             self.stats.bytes_sent += len(frame_data)
@@ -425,6 +429,112 @@ class RCACompositeOutput(OutputTarget):
     
     def get_stats(self) -> OutputStats:
         """Get RCA output statistics."""
+        return self.stats
+
+class MotionJPEGOutput(OutputTarget):
+    """
+    Motion JPEG over HTTP — streams JPEG frames to HTTP clients.
+    
+    Much simpler than GStreamer RTSP and works over VLC's HTTP streaming.
+    URL: http://<pi-ip>:8555/stream
+    """
+    
+    def __init__(self, host: str = "0.0.0.0", port: int = 8555):
+        """Initialize Motion JPEG output."""
+        self.is_running = False
+        self.stats = OutputStats(name="Motion JPEG HTTP")
+        self.host = host
+        self.port = port
+        self.server = None
+        self.server_thread = None
+        self.frame_lock = threading.Lock()
+        self.latest_frame = None
+        
+        try:
+            from http.server import HTTPServer, BaseHTTPRequestHandler
+            import threading
+            self.HTTPServer = HTTPServer
+            self.BaseHTTPRequestHandler = BaseHTTPRequestHandler
+            logger.info(f"MotionJPEGOutput: Ready for HTTP streaming on {host}:{port}/stream")
+        except ImportError:
+            logger.warning("Motion JPEG output: HTTP server not available")
+    
+    def start(self):
+        """Start Motion JPEG HTTP server."""
+        if self.is_running:
+            return
+        
+        try:
+            parent_self = self
+            
+            class MotionJPEGHandler(self.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path != '/stream':
+                        self.send_error(404)
+                        return
+                    
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=frame')
+                    self.end_headers()
+                    
+                    while parent_self.is_running:
+                        with parent_self.frame_lock:
+                            if parent_self.latest_frame:
+                                try:
+                                    self.wfile.write(b'--frame\r\n')
+                                    self.wfile.write(b'Content-Type: image/jpeg\r\n')
+                                    self.wfile.write(f'Content-Length: {len(parent_self.latest_frame)}\r\n\r\n'.encode())
+                                    self.wfile.write(parent_self.latest_frame)
+                                    self.wfile.write(b'\r\n')
+                                except:
+                                    break
+                        
+                        time.sleep(0.001)  # Avoid busy loop
+                
+                def log_message(self, format, *args):
+                    pass  # Suppress logging
+            
+            self.server = self.HTTPServer((self.host, self.port), MotionJPEGHandler)
+            self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+            self.server_thread.start()
+            
+            self.is_running = True
+            self.stats.is_active = True
+            logger.info(f"Motion JPEG HTTP server started on {self.host}:{self.port}/stream")
+        
+        except Exception as e:
+            logger.error(f"Failed to start Motion JPEG server: {e}")
+    
+    def stop(self):
+        """Stop Motion JPEG HTTP server."""
+        if not self.is_running:
+            return
+        
+        self.is_running = False
+        if self.server:
+            self.server.shutdown()
+            self.server = None
+        
+        self.stats.is_active = False
+        logger.info("Motion JPEG HTTP server stopped")
+    
+    def send_frame(self, frame_data: bytes, width: int, height: int, fps: int) -> bool:
+        """Send frame to Motion JPEG buffer."""
+        try:
+            with self.frame_lock:
+                self.latest_frame = frame_data
+            
+            self.stats.frames_sent += 1
+            self.stats.bytes_sent += len(frame_data)
+            return True
+        
+        except Exception as e:
+            self.stats.errors += 1
+            logger.debug(f"Motion JPEG send error: {e}")
+            return False
+    
+    def get_stats(self) -> OutputStats:
+        """Get Motion JPEG statistics."""
         return self.stats
 
 class USBDVROutput(OutputTarget):
@@ -539,6 +649,9 @@ class OutputManager:
         self.frame_buffer = None
         
         # Initialize enabled outputs
+        # Add Motion JPEG as fallback/alternative to RTSP
+        self.outputs["mjpeg"] = MotionJPEGOutput(host="0.0.0.0", port=8555)
+        
         if RTSP_ENABLED:
             self.outputs["rtsp"] = RTSPOutput()
         if RCA_ENABLED:
