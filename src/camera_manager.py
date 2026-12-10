@@ -177,13 +177,21 @@ class GStreamerCameraManager:
                     frame_data = bytes(mapinfo.data)
                     buf.unmap(mapinfo)
                     
+                    # Get dimensions from caps
+                    caps = sample.get_caps()
+                    struct = caps.get_structure(0)
+                    width = struct.get_value('width')
+                    height = struct.get_value('height')
+                    
                     # Queue frame for retrieval
                     try:
-                        self.frame_queue.put_nowait((frame_data, int(sample.get_caps().get_structure(0)['width']), int(sample.get_caps().get_structure(0)['height'])))
+                        self.frame_queue.put_nowait((frame_data, width, height))
                     except:
                         pass  # Drop if queue full
         except Exception as e:
             logger.debug(f"Frame extraction error: {e}")
+        
+        return Gst.FlowReturn.OK
     
     def set_active_camera(self, camera_id: int) -> bool:
         """
