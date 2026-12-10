@@ -147,40 +147,63 @@ class ThunderBird2:
     
     def run(self):
         """
-        Main event loop - in GStreamer mode, frames flow through pipeline automatically.
-        Our job is just to handle camera switching and monitor the pipeline.
+        Main event loop - capture frames and route to outputs.
+        
+        Architecture:
+        - GStreamer pipeline: Handles display with instant camera switching
+        - OpenCV frame capture: Gets frames for Motion JPEG/RTSP outputs
+        - Main loop: Sends frames to outputs, handles camera switching
         """
         logger.info("Entering main event loop")
-        logger.info("GStreamer pipeline is running - all cameras feeding to selector")
+        logger.info("GStreamer pipeline running (display), OpenCV capturing (outputs)")
         
         try:
+            frame_count = 0
             loop_count = 0
             last_active_camera = None
+            last_stats_time = time.time()
             last_log_time = time.time()
             
             while self.is_running:
                 loop_count += 1
                 
                 try:
-                    # In GStreamer mode, camera_manager.get_frame() always returns None
-                    # (frames flow through GStreamer pipeline, not through Python)
-                    # Our job: just switch cameras based on input
-                    
+                    # Get active camera
                     active_camera = self.view_logic.get_active_camera()
                     
-                    # If camera changed, switch it
+                    # If camera changed, switch it everywhere
                     if active_camera != last_active_camera:
                         self.camera_manager.set_active_camera(active_camera)
                         last_active_camera = active_camera
                     
-                    # Log periodically for debugging
-                    if loop_count % 100 == 0:
-                        elapsed = time.time() - last_log_time
-                        logger.info(f"Loop {loop_count}, active_camera={active_camera}, {elapsed:.1f}s elapsed")
-                        last_log_time = time.time()
+                    # Get frame from OpenCV capture thread
+                    frame = self.camera_manager.get_frame(timeout=0.001)
                     
-                    # Small sleep to prevent busy-waiting
-                    time.sleep(0.01)
+                    if frame is None:
+                        # No frame yet, skip
+                        time.sleep(0.002)
+                        continue
+                    
+                    # Send frame to outputs
+                    success = self.output_manager.send_frame(
+                        frame,
+                        1280,  # width
+                        720,   # height
+                        30     # fps
+                    )
+                    
+                    frame_count += 1
+                    
+                    # Log stats periodically
+                    if frame_count > 0 and frame_count % 50 == 0:
+                        elapsed = time.time() - last_stats_time
+                        fps = 50 / elapsed if elapsed > 0 else 0
+                        logger.info(f"Frame {frame_count} sent ({fps:.1f} fps) - active_camera={active_camera}")
+                        last_stats_time = time.time()
+                    
+                    # Print stats every 300 frames (~10 seconds at 30fps)
+                    if frame_count % 300 == 0:
+                        self.output_manager.print_stats()
                 
                 except KeyboardInterrupt:
                     logger.info("Keyboard interrupt caught in loop")

@@ -4,6 +4,10 @@ ThunderBird2 — Camera Manager (GStreamer Production Version)
 Pure GStreamer pipeline for all camera operations.
 Architecture: All cameras run continuously, switching via input-selector.
 
+For application-level outputs (Motion JPEG, RTSP), we also run a simple
+OpenCV capture thread that feeds frames to output_manager.send_frame().
+The GStreamer pipeline handles display only (via kmssink/fakesink).
+
 Proven working design from cam_controller reference implementation.
 
 Author: Copilot
@@ -14,6 +18,8 @@ import os
 import sys
 import logging
 import threading
+import time
+import queue
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -25,6 +31,12 @@ try:
     GST_AVAILABLE = True
 except (ImportError, ValueError):
     GST_AVAILABLE = False
+
+try:
+    import cv2
+    OPENCV_AVAILABLE = True
+except ImportError:
+    OPENCV_AVAILABLE = False
 
 logger = logging.getLogger("ThunderBird2.CameraManager")
 
@@ -209,24 +221,134 @@ class GStreamerCameraManager:
         not through Python application code.
         
         Returns None to maintain interface compatibility.
+        
+        NOTE: For Motion JPEG/RTSP outputs, consider adding appsink to pipeline
+        or using OpenCV capture in a separate thread.
         """
         return None
 
 
 # ============================================================================
-# WRAPPER FOR COMPATIBILITY
+# SIMPLE OPENCV FRAME CAPTURE (for application outputs)
 # ============================================================================
+
+class SimpleFrameCapture:
+    """
+    Simple frame capture for Motion JPEG/RTSP outputs.
+    Uses OpenCV to get JPEG frames from active camera.
+    """
+    
+    def __init__(self):
+        """Initialize frame capture."""
+        self.is_running = False
+        self.capture = None
+        self.active_camera_id = 0
+        self.frame_queue = queue.Queue(maxsize=2)
+        self.thread = None
+        self.device_map = {
+            0: "/dev/video0",   # Logitech
+            1: "/dev/video2",   # Arducam 1
+            2: "/dev/video6",   # Arducam 2
+        }
+    
+    def start(self):
+        """Start capturing frames."""
+        if not OPENCV_AVAILABLE:
+            logger.warning("OpenCV not available for frame capture")
+            return
+        
+        self.is_running = True
+        self.thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self.thread.start()
+        logger.info("Frame capture thread started (for Motion JPEG/RTSP)")
+    
+    def stop(self):
+        """Stop capturing frames."""
+        self.is_running = False
+        if self.thread:
+            self.thread.join(timeout=2)
+        if self.capture:
+            self.capture.release()
+        logger.info("Frame capture stopped")
+    
+    def set_active_camera(self, camera_id: int):
+        """Switch to different camera."""
+        self.active_camera_id = camera_id
+        if self.capture:
+            self.capture.release()
+            self.capture = None
+    
+    def _capture_loop(self):
+        """Background thread for capturing frames."""
+        last_camera_id = None
+        
+        while self.is_running:
+            try:
+                # Open camera if changed
+                if self.active_camera_id != last_camera_id:
+                    if self.capture:
+                        self.capture.release()
+                    
+                    device = self.device_map.get(self.active_camera_id, "/dev/video0")
+                    self.capture = cv2.VideoCapture(device)
+                    
+                    if not self.capture.isOpened():
+                        logger.warning(f"Failed to open {device}")
+                        time.sleep(0.5)
+                        continue
+                    
+                    # Set resolution
+                    self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+                    self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+                    self.capture.set(cv2.CAP_PROP_FPS, 30)
+                    
+                    last_camera_id = self.active_camera_id
+                    logger.info(f"Frame capture switched to camera {self.active_camera_id}")
+                
+                if self.capture and self.capture.isOpened():
+                    ret, frame = self.capture.read()
+                    if ret:
+                        # Encode as JPEG
+                        _, jpeg_data = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                        
+                        # Put in queue (drop if full)
+                        try:
+                            self.frame_queue.put_nowait(jpeg_data.tobytes())
+                        except queue.Full:
+                            pass  # Drop frame
+                    else:
+                        time.sleep(0.01)
+                else:
+                    time.sleep(0.1)
+            
+            except Exception as e:
+                logger.warning(f"Frame capture error: {e}")
+                time.sleep(0.5)
+    
+    def get_frame(self):
+        """Get latest frame from queue."""
+        try:
+            return self.frame_queue.get_nowait()
+        except queue.Empty:
+            return None
+
+
+
 
 class CameraManager:
     """
-    Camera manager that uses GStreamer pipeline.
+    Camera manager that uses GStreamer pipeline + OpenCV frame capture.
+    
+    Architecture:
+    - GStreamer pipeline: All cameras running, input-selector for instant switching, display via fakesink
+    - OpenCV capture thread: Captures frames from active camera for Motion JPEG/RTSP outputs
     
     Public interface:
     - detect_cameras() -> bool
     - start() -> bool
     - stop()
     - set_active_camera(id: int) -> bool
-    - get_frame(timeout) -> None (always None in GStreamer mode)
+    - get_frame(timeout) -> bytes (JPEG data) or None
     """
     
     def __init__(self):
@@ -238,6 +360,9 @@ class CameraManager:
             logger.error("GStreamer not available - cannot proceed")
             self.use_gstreamer = False
             self.gst_manager = None
+        
+        # Frame capture for application outputs (Motion JPEG, RTSP)
+        self.frame_capture = SimpleFrameCapture()
     
     def detect_cameras(self) -> bool:
         """Detect available cameras."""
@@ -246,32 +371,40 @@ class CameraManager:
         return False
     
     def start(self) -> bool:
-        """Start camera pipeline."""
+        """Start camera pipeline and frame capture."""
         if self.use_gstreamer:
-            return self.gst_manager.start()
+            # Start GStreamer pipeline for display
+            if not self.gst_manager.start():
+                return False
+            
+            # Start frame capture for outputs
+            self.frame_capture.start()
+            return True
         return False
     
     def stop(self):
-        """Stop camera pipeline."""
+        """Stop camera pipeline and frame capture."""
         if self.use_gstreamer:
             self.gst_manager.stop()
+        self.frame_capture.stop()
     
     def set_active_camera(self, camera_id: int) -> bool:
-        """Switch to active camera (instant via input-selector)."""
+        """Switch to active camera (GStreamer + frame capture)."""
         if self.use_gstreamer:
-            return self.gst_manager.set_active_camera(camera_id)
-        return False
+            self.gst_manager.set_active_camera(camera_id)
+        self.frame_capture.set_active_camera(camera_id)
+        return True
     
     def get_frame(self, timeout: float = 1.0):
         """
-        Get a frame (not used in GStreamer mode).
+        Get a JPEG frame for Motion JPEG/RTSP output.
         
-        Returns None to maintain compatibility with old interface.
+        Returns JPEG bytes or None if no frame available.
         """
-        return None
+        return self.frame_capture.get_frame()
     
     def get_gst_manager(self):
-        """Get underlying GStreamer manager (for output_manager to access tees)."""
+        """Get underlying GStreamer manager (for future tee-based outputs)."""
         if self.use_gstreamer:
             return self.gst_manager
         return None
