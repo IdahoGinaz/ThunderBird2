@@ -178,7 +178,9 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
             else:
                 i += 1
         
-        logging.info(f"Found {len(video_devices_by_group)} USB camera device(s)")
+        logging.info(f"DEBUG: Parsed v4l2-ctl output found {len(video_devices_by_group)} USB camera(s)")
+        for name, device in video_devices_by_group:
+            logging.debug(f"DEBUG:   - {device}: {name}")
         
     except Exception as e:
         logging.warning(f"Could not enumerate devices: {e}")
@@ -223,6 +225,7 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
         except Exception as e:
             logging.debug(f"Error querying {device_path}: {e}")
     
+    logging.info(f"DEBUG: get_usb_camera_devices() returning {len(cameras)} camera(s)")
     return cameras
 
 # ============================================================================
@@ -344,14 +347,20 @@ def detect_cameras() -> List[CameraInfo]:
     
     logger.info("Starting camera detection...")
     
+    # Suppress OpenCV/GStreamer warnings during capability probing
+    # This is intentional as we only test actual capture devices
+    os.environ['OPENCV_VIDEOIO_DEBUG'] = '0'
+    if cv2 is not None:
+        cv2.setLogLevel(cv2.LOG_LEVEL_OFF)
+    
     # Step 1: Get USB devices
     usb_cameras = get_usb_camera_devices()
     
     if not usb_cameras:
-        logger.warning("No USB camera devices found in /dev/video*")
+        logger.warning("No USB camera devices found")
         return cameras_info
     
-    logger.info(f"Found {len(usb_cameras)} video device(s)")
+    logger.info(f"Found {len(usb_cameras)} USB camera(s) from v4l2-ctl")
     
     # Step 2: For each device, get capabilities
     for device, usb_info in usb_cameras.items():
