@@ -291,13 +291,10 @@ class CameraDevice:
                 try:
                     import subprocess
                     # Set MJPEG format which is native to Arducam
-                    # Tune color controls for balanced appearance:
-                    # - Contrast: 95 (slight boost for detail without oversaturation)
-                    # - Saturation: 80 (avoid washed-out look but prevent yellow cast)
-                    # - Brightness: 0 (normal baseline)
+                    # Disable auto white balance and use neutral settings
                     subprocess.run(
                         ["v4l2-ctl", "-d", self.device_path, 
-                         "-c", "contrast=95,saturation=80,brightness=0",
+                         "-c", "auto_white_balance=0,white_balance_temperature=4000,contrast=100,saturation=100,brightness=0",
                          "--set-fmt-video=width={},height={},pixelformat=MJPG".format(self.width, self.height)],
                         capture_output=True,
                         timeout=2

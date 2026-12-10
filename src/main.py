@@ -155,6 +155,9 @@ class ThunderBird2:
             last_stats_time = time.time()
             last_log_time = time.time()
             
+            # Buffer of most recent frame from each camera to avoid waiting
+            last_frame_per_camera = {}
+            
             while self.is_running:
                 loop_count += 1
                 
@@ -167,26 +170,23 @@ class ThunderBird2:
                     # Use timeout to allow Ctrl+C to be responsive
                     active_camera = self.view_logic.get_active_camera()
                     
-                    # Step 2: Capture frames from queue until we get one from the active camera
-                    # (frames from all cameras are in the same queue)
-                    frame = None
-                    attempts = 0
-                    max_attempts = 10  # Prevent infinite loop
-                    
-                    while attempts < max_attempts:
-                        frame = self.camera_manager.get_frame(timeout=0.05)
+                    # Step 2: Drain queue and buffer most recent frame from each camera
+                    # This allows us to always have a fresh frame ready without blocking
+                    while True:
+                        frame = self.camera_manager.get_frame(timeout=0.001)
                         if frame is None:
                             break
-                        if frame.camera_id == active_camera:
-                            break
-                        attempts += 1
+                        last_frame_per_camera[frame.camera_id] = frame
                     
-                    if frame is None or frame.camera_id != active_camera:
+                    # Step 3: Use the most recent frame from active camera if available
+                    frame = last_frame_per_camera.get(active_camera)
+                    
+                    if frame is None:
                         # No frame from active camera yet, skip this iteration
-                        time.sleep(0.01)
+                        time.sleep(0.002)
                         continue
                     
-                    # Step 3: Send frame to all outputs
+                    # Step 4: Send frame to all outputs
                     # frame.data is already JPEG encoded by camera_manager
                     success = self.output_manager.send_frame(
                         frame.data,
