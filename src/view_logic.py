@@ -107,6 +107,7 @@ class KeyboardInputReader(InputReader):
         self.right_indicator = False
         self.signals = InputSignals()
         self.original_settings = None
+        self.input_thread = None
         logger.info(f"KeyboardInputReader created - supporting {num_cameras} camera(s)")
         self._print_help()
     
@@ -125,118 +126,119 @@ class KeyboardInputReader(InputReader):
         print("="*60 + "\n")
     
     def read_signals(self) -> InputSignals:
-        """Check for keyboard input (truly non-blocking)."""
-        if not self.is_running:
-            return self.signals
-        
-        # Try to read single character without blocking
-        try:
-            # Using non-blocking read with select as fallback for compatibility
-            if sys.stdin in select.select([sys.stdin], [], [], 0.001)[0]:
-                try:
-                    # Non-blocking read - will raise BlockingIOError if no data
-                    key = sys.stdin.read(1).lower()
-                    if not key:  # EOF
-                        return self.signals
-                except (BlockingIOError, IOError):
-                    # No data available yet
-                    return self.signals
-                
-                if key == 'q':
-                    raise KeyboardInterrupt("User quit via keyboard")
-                
-                # Ctrl+C will generate \x03
-                elif ord(key) == 3:  # Ctrl+C
-                    raise KeyboardInterrupt("Ctrl+C pressed")
-                
-                # Camera selection (1-9)
-                elif key.isdigit():
-                    cam_num = int(key)
-                    if 1 <= cam_num <= self.num_cameras:
-                        self.current_camera = cam_num - 1
-                        self.signals.manual_camera = cam_num - 1
-                        self.left_indicator = False
-                        self.right_indicator = False
-                        self.reverse = False
-                        logger.info(f"Selected camera {cam_num}")
-                    else:
-                        logger.debug(f"Camera {cam_num} not available (have {self.num_cameras})")
-                
-                # Reverse mode
-                elif key == 'r':
-                    self.reverse = not self.reverse
-                    self.signals.reverse = self.reverse
-                    self.signals.manual_camera = None
-                    self.left_indicator = False
-                    self.right_indicator = False
-                    logger.info(f"Reverse: {self.reverse}")
-                
-                # Turn signals
-                elif key == 'l':
-                    self.left_indicator = not self.left_indicator
-                    self.right_indicator = False  # Can't turn both ways
-                    self.signals.left_indicator = self.left_indicator
-                    self.signals.right_indicator = False
-                    self.reverse = False
-                    self.signals.manual_camera = None
-                    logger.info(f"Left indicator: {self.left_indicator}")
-                
-                elif key == 'k':  # k for riGht
-                    self.right_indicator = not self.right_indicator
-                    self.left_indicator = False  # Can't turn both ways
-                    self.signals.left_indicator = False
-                    self.signals.right_indicator = self.right_indicator
-                    self.reverse = False
-                    self.signals.manual_camera = None
-                    logger.info(f"Right indicator: {self.right_indicator}")
-                
-                # Normal mode
-                elif key == 'n':
-                    self.reverse = False
-                    self.left_indicator = False
-                    self.right_indicator = False
-                    self.signals.manual_camera = None
-                    self.signals.reverse = False
-                    self.signals.left_indicator = False
-                    self.signals.right_indicator = False
-                    logger.info("Normal mode")
-        
-        except (EOFError, KeyboardInterrupt):
-            raise
-        except Exception as e:
-            logger.debug(f"Keyboard read error: {e}")
-        
-        self.signals.timestamp = time.time()
+        """Return current buffered signals (updated by input thread)."""
         return self.signals
     
     def start(self):
-        """Start reading keyboard input."""
+        """Start reading keyboard input in a background thread."""
         self.is_running = True
-        # Set stdin to non-blocking, raw mode on Unix-like systems if it's a real TTY
+        
+        # Start a daemon thread to read from stdin
+        # This avoids select() issues over SSH
+        self.input_thread = threading.Thread(target=self._read_input_thread, daemon=True)
+        self.input_thread.start()
+        logger.info("Keyboard input thread started")
+    
+    def _read_input_thread(self):
+        """
+        Background thread for reading keyboard input.
+        Avoids select() issues over SSH by using blocking read in a thread.
+        """
+        logger.debug("Input thread running - waiting for keyboard input")
+        
+        # Set stdin to non-blocking only if real TTY
         try:
             import tty
             import termios
-            import fcntl
             
-            # Only apply raw mode if stdin is a TTY (real terminal, not piped/SSH)
             if sys.stdin.isatty():
                 self.original_settings = termios.tcgetattr(sys.stdin)
-                # Set raw mode (no line buffering, no echo)
                 tty.setraw(sys.stdin.fileno())
-                
-                # Also set non-blocking at OS level
-                flags = fcntl.fcntl(sys.stdin, fcntl.F_GETFL)
-                fcntl.fcntl(sys.stdin, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-                
-                logger.info("Terminal set to raw, non-blocking mode for instant key detection")
-            else:
-                logger.info("stdin is not a TTY (SSH/piped input) - using select-based input")
-        except Exception as e:
-            logger.warning(f"Could not set terminal to raw mode: {e} (using fallback)")
+        except:
+            pass  # Not a real TTY (over SSH, in container, etc)
+        
+        try:
+            while self.is_running:
+                try:
+                    # Blocking read with timeout via select
+                    # On SSH, this still works, just slower
+                    if sys.stdin in select.select([sys.stdin], [], [], 0.1)[0]:
+                        key = sys.stdin.read(1).lower()
+                        if not key:
+                            continue
+                        
+                        if key == 'q':
+                            raise KeyboardInterrupt("User quit via keyboard")
+                        elif ord(key) == 3:  # Ctrl+C
+                            raise KeyboardInterrupt("Ctrl+C pressed")
+                        elif key.isdigit():
+                            cam_num = int(key)
+                            if 1 <= cam_num <= self.num_cameras:
+                                self.current_camera = cam_num - 1
+                                self.signals.manual_camera = cam_num - 1
+                                self.left_indicator = False
+                                self.right_indicator = False
+                                self.reverse = False
+                                logger.info(f"[INPUT] Selected camera {cam_num}")
+                        elif key == 'r':
+                            self.reverse = not self.reverse
+                            self.signals.reverse = self.reverse
+                            self.signals.manual_camera = None
+                            self.left_indicator = False
+                            self.right_indicator = False
+                            logger.info(f"[INPUT] Reverse: {self.reverse}")
+                        elif key == 'l':
+                            self.left_indicator = not self.left_indicator
+                            self.right_indicator = False
+                            self.signals.left_indicator = self.left_indicator
+                            self.signals.right_indicator = False
+                            self.reverse = False
+                            self.signals.manual_camera = None
+                            logger.info(f"[INPUT] Left indicator: {self.left_indicator}")
+                        elif key == 'k':
+                            self.right_indicator = not self.right_indicator
+                            self.left_indicator = False
+                            self.signals.left_indicator = False
+                            self.signals.right_indicator = self.right_indicator
+                            self.reverse = False
+                            self.signals.manual_camera = None
+                            logger.info(f"[INPUT] Right indicator: {self.right_indicator}")
+                        elif key == 'n':
+                            self.reverse = False
+                            self.left_indicator = False
+                            self.right_indicator = False
+                            self.signals.manual_camera = None
+                            self.signals.reverse = False
+                            self.signals.left_indicator = False
+                            self.signals.right_indicator = False
+                            logger.info("[INPUT] Normal mode")
+                        
+                        self.signals.timestamp = time.time()
+                except (EOFError, KeyboardInterrupt):
+                    raise
+                except Exception as e:
+                    logger.debug(f"Input read error: {e}")
+                    time.sleep(0.01)
+        
+        except KeyboardInterrupt:
+            logger.info("Keyboard input thread interrupted")
+            raise
+        finally:
+            # Restore terminal settings
+            if self.original_settings:
+                try:
+                    import termios
+                    termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.original_settings)
+                except:
+                    pass
+            self.is_running = False
+    
     
     def stop(self):
         """Stop reading keyboard input."""
         self.is_running = False
+        if self.input_thread:
+            self.input_thread.join(timeout=1.0)
         # Restore terminal settings
         try:
             if self.original_settings:
