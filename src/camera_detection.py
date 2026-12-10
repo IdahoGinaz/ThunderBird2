@@ -101,6 +101,10 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
     Enumerate USB cameras using v4l2-ctl --list-devices.
     Returns dict mapping /dev/videoX to {vendor_id, product_id, name}.
     Filters to only actual capture devices (skips metadata/ISP streams).
+    
+    Key insight: v4l2-ctl --list-devices groups devices by physical camera.
+    The FIRST /dev/videoX per group is always the main capture device.
+    Other entries (video1, 3-5, 7-9, etc.) are metadata/ISP/alternative streams.
     """
     cameras = {}
     
@@ -117,93 +121,107 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
             logging.warning("v4l2-ctl --list-devices failed")
             return cameras
         
-        # Parse output: device name followed by /dev/videoX devices
-        lines = result.stdout.strip().split("\n")
-        current_device = None
-        video_devices = []
+        # Parse output: each physical device has a name line followed by its /dev entries
+        # Example:
+        #   C270 HD WEBCAM (usb-0000:01:00.0-1.2.3):
+        #       /dev/video0
+        #       /dev/video1
+        #       /dev/media3
+        #
+        # We want ONLY the first /dev/videoX for each device group
         
-        for line in lines:
-            line = line.strip()
+        lines = result.stdout.strip().split("\n")
+        video_devices_by_group = []  # List of (group_name, first_video_device)
+        
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            
+            # Skip empty lines
             if not line:
+                i += 1
                 continue
             
-            # Lines starting with /dev/ are device paths
-            if line.startswith("/dev/video"):
-                # Keep track of first video device for each USB camera
-                # (the first one is usually the main capture device)
-                if current_device is None:
-                    video_devices.append(line)
-                current_device = line
+            # Check if this is a device name line (not starting with /dev/)
+            if not line.startswith("/dev/"):
+                # This is a device group header (e.g., "C270 HD WEBCAM (usb-...)")
+                device_name = line
+                i += 1
+                
+                # Look for the first /dev/videoX in this group
+                first_video_device = None
+                while i < len(lines):
+                    next_line = lines[i].strip()
+                    
+                    if not next_line:
+                        # Empty line marks end of group
+                        i += 1
+                        break
+                    
+                    if next_line.startswith("/dev/video"):
+                        first_video_device = next_line
+                        # Found the first video device for this group
+                        # Skip remaining lines in this group (media devices, alternative video devices)
+                        i += 1
+                        while i < len(lines):
+                            peek = lines[i].strip()
+                            if not peek or not peek.startswith("/dev/"):
+                                break
+                            i += 1
+                        break
+                    
+                    i += 1
+                
+                # Store the first video device for this group
+                if first_video_device:
+                    video_devices_by_group.append((device_name, first_video_device))
             else:
-                # Non-device lines are camera names
-                # Reset for next camera
-                current_device = None
+                i += 1
         
-        logging.info(f"Found {len(video_devices)} video device(s)")
+        logging.info(f"Found {len(video_devices_by_group)} USB camera device(s)")
         
     except Exception as e:
         logging.warning(f"Could not enumerate devices: {e}")
         return cameras
     
     # For each video device, try to get USB info
-    for device in video_devices:
-        if not os.path.exists(device):
+    for device_name, device_path in video_devices_by_group:
+        if not os.path.exists(device_path):
+            logging.debug(f"Device {device_path} does not exist")
             continue
         
         try:
-            # Use v4l2-ctl to get device info
-            result = subprocess.run(
-                ["v4l2-ctl", "-d", device, "--info"],
+            # Try to extract USB vendor:product from udevadm
+            result_udev = subprocess.run(
+                ["udevadm", "info", "--query=all", "-n", device_path],
                 capture_output=True,
                 text=True,
                 timeout=2
             )
+            udev_info = result_udev.stdout
             
-            if result.returncode == 0:
-                info_text = result.stdout
-                
-                # Try to extract USB vendor:product from sysfs
-                try:
-                    # Get device bus info
-                    result_bus = subprocess.run(
-                        ["v4l2-ctl", "-d", device, "-D"],
-                        capture_output=True,
-                        text=True,
-                        timeout=2
-                    )
-                    bus_info = result_bus.stdout
-                    
-                    # Fallback: try udevadm
-                    result_udev = subprocess.run(
-                        ["udevadm", "info", "--query=all", "-n", device],
-                        capture_output=True,
-                        text=True,
-                        timeout=2
-                    )
-                    udev_info = result_udev.stdout
-                    
-                    # Extract vendor/product from udev
-                    vendor_id = "0000"
-                    product_id = "0000"
-                    
-                    for line in udev_info.split("\n"):
-                        if "ID_VENDOR_ID=" in line:
-                            vendor_id = line.split("=")[1].strip()
-                        if "ID_MODEL_ID=" in line:
-                            product_id = line.split("=")[1].strip()
-                    
-                    cameras[device] = {
-                        "vendor_id": vendor_id,
-                        "product_id": product_id,
-                        "name": "USB Camera",  # Will be refined later
-                    }
-                except Exception:
-                    pass
+            # Extract vendor/product from udev output
+            vendor_id = "0000"
+            product_id = "0000"
+            
+            for line in udev_info.split("\n"):
+                if "ID_VENDOR_ID=" in line:
+                    vendor_id = line.split("=")[1].strip()
+                if "ID_MODEL_ID=" in line:
+                    product_id = line.split("=")[1].strip()
+            
+            cameras[device_path] = {
+                "vendor_id": vendor_id,
+                "product_id": product_id,
+                "name": device_name,
+            }
+            
+            logging.debug(f"Added {device_path}: {device_name} ({vendor_id}:{product_id})")
         
         except subprocess.TimeoutExpired:
-            logging.warning(f"Timeout querying {device}")
+            logging.warning(f"Timeout querying {device_path}")
         except Exception as e:
-            logging.warning(f"Error querying {device}: {e}")
+            logging.debug(f"Error querying {device_path}: {e}")
     
     return cameras
 
