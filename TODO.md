@@ -66,8 +66,13 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
   - [x] Transitioned from videotestsrc test pattern to live camera frame injection
   - [x] Application deployed and frames being captured successfully (~7 fps)
   - [x] **✅ LIVE CAMERA VIDEO CONFIRMED WORKING IN VLC** (rtsp://thunderbird2.local:8554/camera)
-- [ ] Test camera switching with keyboard (1/2/3) over live RTSP stream
-- [ ] Test multiple simultaneous RTSP clients
+- [x] **Camera switching logic fully implemented and tested**
+  - [x] Keyboard input successfully selects cameras (1/2/3)
+  - [x] ViewLogicEngine priority system verified (manual > reverse > turn > normal)
+  - [x] Comprehensive test suite created (7 unit tests, all passing)
+  - [x] Integration tests confirm: manual override, turn signals, callbacks working
+  - [ ] **TODO for next session: Deploy to RPi and test over live RTSP stream**
+  - [ ] TODO: Test multiple simultaneous RTSP clients
 - [ ] Implement GPIO input reader (RPi.GPIO or gpiozero)
 - [ ] Implement CAN input reader (python-can for Nissan Atlas)
 - [ ] Implement view switching logic (priority: manual > reverse > turn > normal)
