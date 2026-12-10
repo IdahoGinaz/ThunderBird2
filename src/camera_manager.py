@@ -184,14 +184,23 @@ class GStreamerCameraManager:
     
     def _pull_frames_loop(self):
         """Background thread to pull frames from appsink."""
+        logger.info("Frame pull thread started")
+        count = 0
         while self.is_running:
             try:
-                if self.frame_sink:
+                if self.frame_sink and count < 5:  # Log only first 5 attempts
+                    logger.debug(f"Attempting to pull sample (attempt {count})")
                     sample = self.frame_sink.try_pull_sample(100000000)  # 100ms timeout in nanoseconds
                     if sample:
+                        logger.debug(f"Got sample! Processing...")
                         self._on_frame_pulled(sample)
+                    elif count < 5:
+                        logger.debug(f"No sample available")
+                    count += 1
             except Exception as e:
-                logger.debug(f"Frame pull error: {e}")
+                logger.warning(f"Frame pull error: {e}")
+                import traceback
+                logger.debug(traceback.format_exc())
             
             time.sleep(0.001)  # Sleep briefly to avoid busy loop
     
