@@ -145,6 +145,10 @@ class KeyboardInputReader(InputReader):
                 if key == 'q':
                     raise KeyboardInterrupt("User quit via keyboard")
                 
+                # Ctrl+C will generate \x03
+                elif ord(key) == 3:  # Ctrl+C
+                    raise KeyboardInterrupt("Ctrl+C pressed")
+                
                 # Camera selection (1-9)
                 elif key.isdigit():
                     cam_num = int(key)

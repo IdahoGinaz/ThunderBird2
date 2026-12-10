@@ -71,7 +71,12 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
   - [x] ViewLogicEngine priority system verified (manual > reverse > turn > normal)
   - [x] Comprehensive test suite created (7 unit tests, all passing)
   - [x] Integration tests confirm: manual override, turn signals, callbacks working
-  - [ ] **TODO for next session: Deploy to RPi and test over live RTSP stream**
+  - [x] **✅ DEPLOYED TO RPi AND TESTED LIVE** - all 3 cameras switching over RTSP
+  - [x] Fixed camera detection (USB enumeration, metadata stream filtering)
+  - [x] Fixed Arducam color format and initialization (MJPEG, v4l2-ctl)
+  - [x] Improved Ctrl+C/keyboard responsiveness
+  - [ ] **TODO: Optimize framerate** (~7-10 fps currently, target 20+ fps)
+  - [ ] TODO: Tune Arducam color controls for optimal appearance in various lighting
   - [ ] TODO: Test multiple simultaneous RTSP clients
 - [ ] Implement GPIO input reader (RPi.GPIO or gpiozero)
 - [ ] Implement CAN input reader (python-can for Nissan Atlas)

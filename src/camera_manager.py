@@ -291,9 +291,10 @@ class CameraDevice:
                 try:
                     import subprocess
                     # Set MJPEG format which is native to Arducam
+                    # Tune color controls for better appearance in various lighting
                     subprocess.run(
                         ["v4l2-ctl", "-d", self.device_path, 
-                         "-c", "contrast=50,saturation=50,brightness=50",
+                         "-c", "contrast=100,saturation=100,brightness=0",
                          "--set-fmt-video=width={},height={},pixelformat=MJPG".format(self.width, self.height)],
                         capture_output=True,
                         timeout=2
