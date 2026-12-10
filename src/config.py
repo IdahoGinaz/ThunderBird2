@@ -74,7 +74,8 @@ CAMERA_FORMATS = {
 }
 
 # Default camera resolution (can be overridden via setup menu)
-DEFAULT_RESOLUTION = "1080P"
+# NOTE: 720P recommended for 15+ fps performance; 1080P may only give 5-7 fps
+DEFAULT_RESOLUTION = "720P"
 DEFAULT_FPS = 30
 
 # ============================================================================
