@@ -251,9 +251,18 @@ class CameraDevice:
         self.product_id = product_id
         self.is_open = False
         self.capture = None
-        self.width = DEFAULT_RESOLUTION.split("P")[0]  # Extract from "1080P"
-        self.height = DEFAULT_RESOLUTION.split("P")[0]
-        self.fps = DEFAULT_FPS
+        
+        # Set width, height from DEFAULT_RESOLUTION via CAMERA_FORMATS
+        if DEFAULT_RESOLUTION in CAMERA_FORMATS:
+            fmt = CAMERA_FORMATS[DEFAULT_RESOLUTION]
+            self.width = fmt["width"]
+            self.height = fmt["height"]
+            self.fps = fmt["fps"]
+        else:
+            # Fallback if config is invalid
+            self.width = 1280
+            self.height = 720
+            self.fps = DEFAULT_FPS
         
         logger.info(f"CameraDevice created: {device_path} (USB {vendor_id}:{product_id})")
     
