@@ -452,7 +452,6 @@ class MotionJPEGOutput(OutputTarget):
         
         try:
             from http.server import HTTPServer, BaseHTTPRequestHandler
-            import threading
             self.HTTPServer = HTTPServer
             self.BaseHTTPRequestHandler = BaseHTTPRequestHandler
             logger.info(f"MotionJPEGOutput: Ready for HTTP streaming on {host}:{port}/stream")
