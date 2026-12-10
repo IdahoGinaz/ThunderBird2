@@ -66,6 +66,7 @@ class GStreamerCameraManager:
         self.frame_sink = None
         self.loop = None
         self.loop_thread = None
+        self.pull_thread = None
         self.is_running = False
         self.active_camera = 0
         self.frame_queue = queue.Queue(maxsize=2)
@@ -152,13 +153,14 @@ class GStreamerCameraManager:
             bus.connect("message::error", self._on_error)
             bus.connect("message::warning", self._on_warning)
             
-            # Connect appsink signal handler for frame delivery
+            # Configure appsink for frame capture
             if self.frame_sink:
                 self.frame_sink.set_property("sync", False)  # Non-blocking
                 self.frame_sink.set_property("drop", False)  # Don't drop frames
-                self.frame_sink.connect("new-sample", self._on_frame)
-                logger.info("Appsink frame handler connected")
-                logger.info(f"Appsink properties: emit-signals={self.frame_sink.get_property('emit-signals')}, max-buffers={self.frame_sink.get_property('max-buffers')}")
+                self.frame_sink.set_property("max-buffers", 2)
+                # Use wait-on-eos=False so pipeline doesn't wait for samples
+                # Try pull-based approach instead of signals
+                logger.info("Appsink configured for frame capture (pull-based)")
             else:
                 logger.warning("No appsink found - frames won't be captured")
             
@@ -168,13 +170,56 @@ class GStreamerCameraManager:
                 logger.error("Failed to set pipeline to PLAYING")
                 return False
             
+            # Start frame pull thread
             self.is_running = True
+            self.pull_thread = threading.Thread(target=self._pull_frames_loop, daemon=True)
+            self.pull_thread.start()
+            
             logger.info("GStreamer pipeline PLAYING (all cameras running)")
             return True
             
         except Exception as e:
             logger.error(f"Error starting pipeline: {e}")
             return False
+    
+    def _pull_frames_loop(self):
+        """Background thread to pull frames from appsink."""
+        while self.is_running:
+            try:
+                if self.frame_sink:
+                    sample = self.frame_sink.try_pull_sample(100000000)  # 100ms timeout in nanoseconds
+                    if sample:
+                        self._on_frame_pulled(sample)
+            except Exception as e:
+                logger.debug(f"Frame pull error: {e}")
+            
+            time.sleep(0.001)  # Sleep briefly to avoid busy loop
+    
+    def _on_frame_pulled(self, sample):
+        """Process a frame pulled from appsink."""
+        try:
+            if not sample:
+                return
+            
+            buf = sample.get_buffer()
+            # Get frame data
+            result, mapinfo = buf.map(Gst.MapFlags.READ)
+            if result:
+                frame_data = bytes(mapinfo.data)
+                buf.unmap(mapinfo)
+                
+                # For now, use fixed resolution (we know it's 1280x720 from pipeline)
+                width = 1280
+                height = 720
+                
+                # Queue frame for retrieval
+                try:
+                    self.frame_queue.put_nowait((frame_data, width, height))
+                    logger.debug(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
+                except:
+                    pass  # Drop if queue full
+        except Exception as e:
+            logger.warning(f"Frame processing error: {e}")
     
     def _on_error(self, bus, message):
         """Handle GStreamer error messages."""
@@ -194,35 +239,6 @@ class GStreamerCameraManager:
         except Exception as e:
             logger.error(f"GLib loop error: {e}")
     
-    def _on_frame(self, appsink):
-        """Called when a frame is available from appsink."""
-        try:
-            sample = appsink.emit("pull-sample")
-            if sample:
-                buf = sample.get_buffer()
-                # Get frame data
-                result, mapinfo = buf.map(Gst.MapFlags.READ)
-                if result:
-                    frame_data = bytes(mapinfo.data)
-                    buf.unmap(mapinfo)
-                    
-                    # For now, use fixed resolution (we know it's 1280x720 from pipeline)
-                    # TODO: Extract from caps properly
-                    width = 1280
-                    height = 720
-                    
-                    # Queue frame for retrieval
-                    try:
-                        self.frame_queue.put_nowait((frame_data, width, height))
-                        logger.debug(f"Queued frame: {width}x{height} ({len(frame_data)} bytes)")
-                    except:
-                        pass  # Drop if queue full
-            else:
-                logger.warning("No sample available from appsink")
-        except Exception as e:
-            logger.warning(f"Frame extraction error: {e}")
-        
-        return Gst.FlowReturn.OK
     
     def set_active_camera(self, camera_id: int) -> bool:
         """
@@ -259,6 +275,10 @@ class GStreamerCameraManager:
         
         try:
             self.is_running = False
+            
+            # Stop pull thread
+            if self.pull_thread and self.pull_thread.is_alive():
+                self.pull_thread.join(timeout=2)
             
             if self.pipeline:
                 self.pipeline.set_state(Gst.State.NULL)
