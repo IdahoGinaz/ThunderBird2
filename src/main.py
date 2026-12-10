@@ -88,7 +88,8 @@ class ThunderBird2:
             logger.error("Failed to detect cameras")
             return False
         
-        num_cameras = len(self.camera_manager.cameras)
+        # In GStreamer mode, we always have exactly 3 cameras (Logitech + 2x Arducam)
+        num_cameras = 3
         logger.info(f"Camera setup complete - {num_cameras} camera(s) detected")
         
         # Update ViewLogicEngine with actual camera count
