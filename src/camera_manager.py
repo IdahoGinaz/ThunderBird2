@@ -79,6 +79,11 @@ class GStreamerCameraManager:
         
         try:
             # Production pipeline with appsink for frame capture
+            # Architecture:
+            # - All cameras feed into tee elements
+            # - tee0 feeds both selector (for display) and appsink (for frame capture)
+            # - tee1 and tee2 feed only selector
+            # - selector routes to fakesink for display
             pipeline_str = """
             input-selector name=sel ! queue ! fakesink
 
@@ -87,7 +92,7 @@ class GStreamerCameraManager:
               video/x-raw,format=RGB ! \
               tee name=tee0 \
                 tee0. ! queue ! sel.sink_0 \
-                tee0. ! queue ! appsink name=frame_sink
+                tee0. ! queue ! appsink name=frame_sink caps="video/x-raw,format=RGB"
 
             v4l2src device=/dev/video2 name=cam1 ! \
               image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! \
@@ -118,6 +123,8 @@ class GStreamerCameraManager:
             if self.frame_sink:
                 self.frame_sink.set_property("emit-signals", True)
                 self.frame_sink.set_property("max-buffers", 2)
+            else:
+                logger.warning("No appsink found in pipeline")
             
             logger.info("GStreamer pipeline built successfully")
             logger.info("Cameras: /dev/video0, /dev/video2, /dev/video6")
@@ -134,13 +141,21 @@ class GStreamerCameraManager:
                 return False
         
         try:
-            # Start GLib main loop in background thread
+            # Set up GLib main loop
             self.loop = GLib.MainLoop()
             self.loop_thread = threading.Thread(target=self._run_loop, daemon=True)
             self.loop_thread.start()
             
+            # Connect to pipeline bus for error/warning messages
+            bus = self.pipeline.get_bus()
+            bus.add_signal_watch()
+            bus.connect("message::error", self._on_error)
+            bus.connect("message::warning", self._on_warning)
+            
             # Connect appsink signal handler for frame delivery
             if self.frame_sink:
+                self.frame_sink.set_property("sync", False)  # Non-blocking
+                self.frame_sink.set_property("drop", False)  # Don't drop frames
                 self.frame_sink.connect("new-sample", self._on_frame)
                 logger.info("Appsink frame handler connected")
                 logger.info(f"Appsink properties: emit-signals={self.frame_sink.get_property('emit-signals')}, max-buffers={self.frame_sink.get_property('max-buffers')}")
@@ -160,6 +175,17 @@ class GStreamerCameraManager:
         except Exception as e:
             logger.error(f"Error starting pipeline: {e}")
             return False
+    
+    def _on_error(self, bus, message):
+        """Handle GStreamer error messages."""
+        err, debug = message.parse_error()
+        logger.error(f"GStreamer ERROR: {err.message}")
+        logger.error(f"Debug: {debug}")
+    
+    def _on_warning(self, bus, message):
+        """Handle GStreamer warning messages."""
+        warn, debug = message.parse_warning()
+        logger.warning(f"GStreamer WARNING: {warn.message}")
     
     def _run_loop(self):
         """Run GLib main loop in background thread."""
