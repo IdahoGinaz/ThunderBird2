@@ -350,8 +350,6 @@ def detect_cameras() -> List[CameraInfo]:
     # Suppress OpenCV/GStreamer warnings during capability probing
     # This is intentional as we only test actual capture devices
     os.environ['OPENCV_VIDEOIO_DEBUG'] = '0'
-    if cv2 is not None:
-        cv2.setLogLevel(cv2.LOG_LEVEL_OFF)
     
     # Step 1: Get USB devices
     usb_cameras = get_usb_camera_devices()
