@@ -146,9 +146,22 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
             if not line.startswith("/dev/"):
                 # This is a device group header (e.g., "C270 HD WEBCAM (usb-...)")
                 device_name = line
+                
+                # FILTER: Only process USB devices, skip platform devices (bcm2835-*, platform:*)
+                is_usb_device = "usb-" in device_name.lower()
+                
                 i += 1
                 
-                # Look for the first /dev/videoX in this group
+                if not is_usb_device:
+                    # Skip all /dev/ lines for non-USB devices
+                    while i < len(lines):
+                        next_line = lines[i].strip()
+                        if not next_line or not next_line.startswith("/dev/"):
+                            break
+                        i += 1
+                    continue
+                
+                # Look for the first /dev/videoX in this USB device group
                 first_video_device = None
                 while i < len(lines):
                     next_line = lines[i].strip()
@@ -172,7 +185,7 @@ def get_usb_camera_devices() -> Dict[str, Dict[str, str]]:
                     
                     i += 1
                 
-                # Store the first video device for this group
+                # Store the first video device for this USB device group
                 if first_video_device:
                     video_devices_by_group.append((device_name, first_video_device))
             else:
