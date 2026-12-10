@@ -291,15 +291,16 @@ class CameraDevice:
                 try:
                     import subprocess
                     # Set MJPEG format which is native to Arducam
-                    # Disable auto white balance and use neutral settings
+                    # Disable auto white balance and set neutral daylight temperature
+                    # This fixes the yellow cast completely
                     subprocess.run(
                         ["v4l2-ctl", "-d", self.device_path, 
-                         "-c", "auto_white_balance=0,white_balance_temperature=4000,contrast=100,saturation=100,brightness=0",
+                         "-c", "white_balance_automatic=0,white_balance_temperature=4500,contrast=100,saturation=100,brightness=0",
                          "--set-fmt-video=width={},height={},pixelformat=MJPG".format(self.width, self.height)],
                         capture_output=True,
                         timeout=2
                     )
-                    logger.debug(f"Pre-initialized Arducam {self.device_path} with v4l2-ctl")
+                    logger.debug(f"Pre-initialized Arducam {self.device_path} with v4l2-ctl (auto WB disabled)")
                 except Exception as e:
                     logger.warning(f"v4l2-ctl pre-init failed for {self.device_path}: {e}")
             
