@@ -24,6 +24,8 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+import config
+
 try:
     import gi
     gi.require_version("Gst", "1.0")
@@ -70,8 +72,43 @@ class GStreamerCameraManager:
         self.is_running = False
         self.active_camera = 0
         self.frame_queue = queue.Queue(maxsize=2)
+        self.detection_sinks = {}  # camera_id -> appsink (only when detection enabled)
         
         logger.info("GStreamerCameraManager initialized")
+    
+    @staticmethod
+    def _detection_tap_branches(camera_ids) -> str:
+        """Extra tee branches: small, low-fps, leaky copies for object detection.
+        Leaky queue + drop=true means a slow detector can never stall the display path."""
+        w, h = config.DETECTION_FRAME_SIZE
+        return "".join(
+            f"""
+            tee{cam}. ! queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! \
+              video/x-raw,framerate={config.DETECTION_FPS}/1 ! videoscale ! videoconvert ! \
+              video/x-raw,format=BGR,width={w},height={h} ! \
+              appsink name=det_sink{cam} drop=true max-buffers=1 sync=false
+            """
+            for cam in camera_ids
+        )
+    
+    def pull_detection_frame(self, camera_id: int):
+        """Return the latest detection-tap frame as an HxWx3 BGR numpy array, or None."""
+        sink = self.detection_sinks.get(camera_id)
+        if sink is None:
+            return None
+        sample = sink.emit("try-pull-sample", 0)
+        if sample is None:
+            return None
+        import numpy as np
+        w, h = config.DETECTION_FRAME_SIZE
+        buf = sample.get_buffer()
+        ok, mapinfo = buf.map(Gst.MapFlags.READ)
+        if not ok:
+            return None
+        try:
+            return np.frombuffer(mapinfo.data, dtype=np.uint8, count=w * h * 3).reshape((h, w, 3)).copy()
+        finally:
+            buf.unmap(mapinfo)
     
     def build_pipeline(self) -> bool:
         """Build the GStreamer pipeline for ThunderBird2."""
@@ -108,6 +145,9 @@ class GStreamerCameraManager:
                 tee2. ! queue ! sel.sink_2
             """
             
+            if config.DETECTION_ENABLED:
+                pipeline_str += self._detection_tap_branches(config.DETECTION_CAMERA_ROLES)
+            
             self.pipeline = Gst.parse_launch(pipeline_str)
             if self.pipeline is None:
                 logger.error("Failed to parse GStreamer pipeline")
@@ -118,6 +158,10 @@ class GStreamerCameraManager:
             if self.selector is None:
                 logger.error("Failed to get selector element")
                 return False
+            
+            if config.DETECTION_ENABLED:
+                for cam_id in config.DETECTION_CAMERA_ROLES:
+                    self.detection_sinks[cam_id] = self.pipeline.get_by_name(f"det_sink{cam_id}")
             
             # Get appsink for frame capture
             self.frame_sink = self.pipeline.get_by_name("frame_sink")

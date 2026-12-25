@@ -213,6 +213,40 @@ BT_OBDII_ENABLED = False
 BT_OBDII_DEVICE_NAME = "OBDII-Reader"
 
 # ============================================================================
+# OBJECT DETECTION (optional, off by default)
+# ============================================================================
+
+DETECTION_ENABLED = False  # Master switch; nothing detection-related runs when False
+
+# Camera index (as in the GStreamer selector: sink_N) -> role.
+# TBD: confirm which physical camera is which once mounted on the mirrors.
+DETECTION_CAMERA_ROLES: Dict[int, str] = {
+    1: "LEFT_MIRROR",   # Arducam on /dev/video2 (assumed - verify)
+    2: "RIGHT_MIRROR",  # Arducam on /dev/video6 (assumed - verify)
+}
+
+# Frames sent to the detector are downscaled copies, independent of display output
+DETECTION_FPS = 5                 # Max analysed frames/sec per camera
+DETECTION_FRAME_SIZE = (640, 360)  # (width, height) of tap fed to the detector
+DETECTION_MIN_CONFIDENCE = 0.5
+DETECTION_CLASSES = ["person", "bicycle", "car", "motorbike", "bus"]  # Names as in DETECTION_LABELS
+DETECTION_CONFIRM_FRAMES = 2      # Consecutive hits before a camera reports "alert"
+DETECTION_CLEAR_FRAMES = 5        # Consecutive misses before alert clears
+
+# Model: MobileNet-SSD (Caffe, 20 PASCAL VOC classes; no "truck") via OpenCV DNN.
+# Model files are not committed; run scripts/download_detection_model.sh
+DETECTION_MODEL_PATH = os.path.join(PROJECT_ROOT, "models", "MobileNetSSD_deploy.caffemodel")
+DETECTION_MODEL_CONFIG = os.path.join(PROJECT_ROOT, "models", "MobileNetSSD_deploy.prototxt")
+DETECTION_INPUT_SIZE = (300, 300)
+DETECTION_SCALE = 0.007843        # 1/127.5
+DETECTION_MEAN = 127.5
+DETECTION_LABELS = [
+    "background", "aeroplane", "bicycle", "bird", "boat", "bottle", "bus", "car", "cat",
+    "chair", "cow", "diningtable", "dog", "horse", "motorbike", "person", "pottedplant",
+    "sheep", "sofa", "train", "tvmonitor",
+]
+
+# ============================================================================
 # ENVIRONMENT & STARTUP
 # ============================================================================
 

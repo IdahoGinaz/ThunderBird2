@@ -32,3 +32,6 @@ Thumbs.db
 # Logs / data
 *.log
 data/
+
+# Detection model files
+models/

@@ -92,6 +92,10 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
 - [ ] Performance optimization (frame buffering, CPU pinning)
 - [ ] Logging and diagnostics dashboard
 - [ ] Object detection (future)
+  - [x] Pre-work: config, gated detection taps, worker/debounce, tests (see docs/object-detection.md)
+  - [x] MobileNet-SSD chosen; download + benchmark scripts added
+  - [ ] Run benchmark on Pi, confirm left/right camera order, enable
+  - [ ] On-screen alert / auto-switch on detection (side mirrors first)
 
 ## Ideas / maybe
 - [ ] Dashboard options for other information from OBDII sensor.

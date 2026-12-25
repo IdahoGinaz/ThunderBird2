@@ -69,6 +69,8 @@ class ThunderBird2:
         self.view_logic = ViewLogicEngine()
         self.output_manager = OutputManager()
         
+        self.detection = None
+        
         self.is_running = False
         self.frame_count = 0
         
@@ -128,6 +130,12 @@ class ThunderBird2:
         self.view_logic.start()
         self.output_manager.start()
         
+        if config.DETECTION_ENABLED:
+            from object_detection import DetectionService
+            self.detection = DetectionService(self.camera_manager.get_gst_manager(),
+                                              on_alert_change=self._on_detection_alert)
+            self.detection.start()
+        
         self.is_running = True
         logger.info("ThunderBird2 started successfully")
     
@@ -138,6 +146,8 @@ class ThunderBird2:
         
         logger.info("Stopping ThunderBird2...")
         
+        if self.detection:
+            self.detection.stop()
         self.camera_manager.stop()
         self.view_logic.stop()
         self.output_manager.stop()
@@ -215,6 +225,12 @@ class ThunderBird2:
             logger.error(f"Error in main loop: {e}", exc_info=True)
         finally:
             self.stop()
+    
+    def _on_detection_alert(self, camera_id, active, detections):
+        """Log-only for now; on-screen warnings are a later step."""
+        labels = ", ".join(sorted({d.label for d in detections})) or "-"
+        role = config.DETECTION_CAMERA_ROLES.get(camera_id, f"camera {camera_id}")
+        logger.info(f"Detection alert {'ON' if active else 'OFF'} [{role}]: {labels}")
     
     def _on_view_changed(self, view):
         """Callback when view mode changes."""
