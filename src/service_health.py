@@ -12,22 +12,21 @@ log = logging.getLogger("ThunderBird2.Health")
 PORTS = (("1.2.3", "046d:0825"), ("1.2.4.4.2", "0c45:0261"), ("1.2.4.4.3", "0c45:0261"))
 
 
-def resolve_devices(root=Path("/dev/v4l/by-path")):
-    devices = []
-    for port, expected in PORTS:
-        link = root / f"platform-fd500000.pcie-pci-0000:01:00.0-usb-0:{port}:1.0-video-index0"
-        if not link.exists():
-            raise RuntimeError(f"Waiting for camera on USB port {port}")
-        device = str(link.resolve())
-        props = subprocess.check_output(
-            ["udevadm", "info", "-q", "property", "-n", device], text=True, timeout=3)
-        info = dict(line.split("=", 1) for line in props.splitlines() if "=" in line)
-        if info.get("ID_VENDOR_ID", "") + ":" + info.get("ID_MODEL_ID", "") != expected:
-            raise RuntimeError(f"Unexpected camera on USB port {port}")
-        devices.append(device)
-    if len(set(devices)) != len(PORTS):
-        raise RuntimeError("Duplicate camera assignment")
-    return devices
+STALE_SECONDS = 1.0
+
+
+def resolve_device(index, root=Path("/dev/v4l/by-path")):
+    """Resolve only this port on each attempt, including after USB renumbering."""
+    port, expected = PORTS[index]
+    link = root / f"platform-fd500000.pcie-pci-0000:01:00.0-usb-0:{port}:1.0-video-index0"
+    device = str(link.resolve(strict=True))
+    props = subprocess.check_output(
+        ["udevadm", "info", "-q", "property", "-n", device], text=True, timeout=3)
+    info = dict(line.split("=", 1) for line in props.splitlines() if "=" in line)
+    if (info.get("ID_VENDOR_ID", "") + ":" + info.get("ID_MODEL_ID", "") != expected
+            or info.get("ID_PATH") != link.name.removesuffix("-video-index0")):
+        raise RuntimeError(f"Unexpected camera on USB port {port}")
+    return device
 
 
 def notify(message):
@@ -39,45 +38,28 @@ def notify(message):
             sock.sendto(message.encode(), address)
 
 
-def wait_for_devices(timeout=25):
-    deadline = time.monotonic() + timeout
-    previous = None
-    while True:
-        try:
-            return resolve_devices()
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            if str(exc) != previous:
-                previous = str(exc)
-                log.warning("%s", previous)
-                notify("STATUS=" + previous)
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(1)
-
-
 class Health:
-    """Only a successful output submission with all sources fresh signals readiness."""
+    """Watch the common output loop. Camera workers recover independently."""
     def __init__(self):
-        self.started = time.monotonic()
         self.ready = False
-        self.last_output = self.last_ping = self.started
+        self.status = None
+        self.last_output = self.last_ping = time.monotonic()
 
     def update(self, timestamps, delivered):
         now = time.monotonic()
-        if delivered:
-            self.last_output = now
-        limit = 4 if self.ready else 10
-        for index, stamp in enumerate(timestamps):
-            if now - (stamp if stamp is not None else self.started) > limit:
-                raise RuntimeError(f"No fresh frames from camera {index + 1}")
-        if now - self.last_output > limit:
-            raise RuntimeError("No selected video reaching outputs")
-        if not delivered or None in timestamps:
+        if not delivered:
+            if now - self.last_output > (4 if self.ready else 10):
+                raise RuntimeError("No selected video reaching outputs")
             return
-        if not self.ready:
-            log.info("All camera feeds ready and selected video submitted")
-            notify("READY=1\nSTATUS=All three feeds active\nWATCHDOG=1")
+        self.last_output = now
+        missing = [str(i+1) for i, stamp in enumerate(timestamps)
+                   if stamp is None or now - stamp > STALE_SECONDS]
+        status = "Unavailable cameras: " + ", ".join(missing) if missing else "All three feeds active"
+        if self.status != status:
+            log.info(status)
+            notify(("READY=1\n" if not self.ready else "") + "STATUS=" + status + "\nWATCHDOG=1")
             self.ready = True
+            self.status = status
             self.last_ping = now
         elif now - self.last_ping >= 2:
             notify("WATCHDOG=1")

@@ -1,5 +1,11 @@
 # ThunderBird2 streaming verification
 
+## 26 December 2026 — independent recovery after 9e7f866
+
+The original service restarted when any input disappeared. With separate workers, camera 2 disconnected at boot time +807.464 s, USB identified it again at +825.202 s and the worker received video at +826.301 s. Camera 1 continued at 15 fps, VLC stayed connected and the service PID stayed 1735 with zero restarts.
+
+The loopback regression used synthetic colours and real USB sources, injecting an end-of-stream event and blocking reopen briefly. Both clients received a warning for the selected missing camera, a healthy feed on selection and the recovered feed. The selected-camera physical unplug test remains separate.
+
 ## 26 December 2026 — 720p25
 
 The owner confirmed good switching, colours and expected playback smoothness in VLC on the Pi build based on 61d567a with local changes. The 25 fps figure is the configured capture rate. Both MJPEG and RTSP passed Pi loopback tests. Browser playback after the colour and frame-rate changes, sustained motion on camera 3 and USB power-cycle persistence remain open.

@@ -3,10 +3,8 @@ All receivers stay on loopback. No pictures are saved.
 """
 import collections
 import pathlib
-import re
 import sys
 import time
-from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import camera_manager as cameras
@@ -21,17 +19,6 @@ patterns = ("red", "green", "blue")
 launch = Gst.parse_launch
 
 
-def sources(spec):
-    if hardware:
-        return launch(spec)
-    for i, colour in enumerate(patterns):
-        spec = re.sub(
-            rf"v4l2src device=/dev/video\d+ name=cam{i}",
-            f"videotestsrc is-live=true pattern={colour} name=cam{i} ! "
-            f"video/x-raw,width=1280,height=720,framerate={cameras.config.DEFAULT_FPS}/1 ! jpegenc", spec)
-    return launch(spec)
-
-
 def receiver(source):
     pipe = launch(source + " ! videoconvert ! videoscale ! video/x-raw,format=RGB,width=32,height=24 "
                   "! appsink name=rx sync=false max-buffers=1 drop=true")
@@ -41,8 +28,7 @@ def receiver(source):
 
 def run():
     cam = cameras.CameraManager()
-    with patch.object(Gst, "parse_launch", sources):
-        assert cam.detect_cameras()
+    assert cam.detect_cameras()
     # Associate each received compressed frame with its actual USB source.
     known = [collections.deque(maxlen=30) for _ in patterns]
 
@@ -51,21 +37,47 @@ def run():
         known[index].append(hash(buf.extract_dup(0, buf.get_size())))
         return Gst.PadProbeReturn.OK
 
-    if hardware:
-        for index in range(3):
-            cam.gst_manager.selector.get_static_pad(f"sink_{index}").add_probe(
+    live = {}
+    missing = set()
+    original_open = cam.gst_manager._open
+
+    def open_camera(index):
+        if index in missing:
+            raise RuntimeError("simulated disconnect")
+        pipe = original_open(index)
+        if hardware:
+            pipe.get_by_name(f"cam{index}").get_static_pad("src").add_probe(
                 Gst.PadProbeType.BUFFER, record, index)
+        live[index] = pipe
+        return pipe
+
+    if not hardware:
+        cam.gst_manager._source = lambda i: (
+            f"videotestsrc is-live=true pattern={patterns[i]} name=cam{i} ! "
+            f"video/x-raw,width=1280,height=720,framerate={cameras.config.DEFAULT_FPS}/1 ! jpegenc")
+    cam.gst_manager._open = open_camera
     web = outputs.MotionJPEGOutput("127.0.0.1", 18555)
     rtsp = outputs.RTSPOutput()
     clients = {}
     stream = "rtspsrc location=rtsp://127.0.0.1:18554/camera protocols=tcp latency=50 ! rtph264depay ! h264parse ! avdec_h264"
     try:
         assert cam.start()
+        deadline = time.monotonic() + 8
+        while None in cam.gst_manager.last_frames:
+            assert time.monotonic() < deadline, "camera startup timeout"
+            time.sleep(.05)
         web.start()
         rtsp.start()
         clients["MJPEG"] = receiver("souphttpsrc location=http://127.0.0.1:18555/stream ! multipartdemux ! jpegdec")
         clients["RTSP"] = receiver(stream)
-        for step, index in enumerate((0, 1, 2, 0, 1)):
+        for step, index in enumerate((0, 1, 2, 0, 1, 1, 0, 1)):
+            if step == 5:
+                missing.add(1)
+                original_zero = live[0]
+                live[1].send_event(Gst.Event.new_eos())
+            if step == 7:
+                missing.clear()
+                assert live[0] == original_zero
             if step == 4:
                 clients["RTSP"].set_state(Gst.State.NULL)
                 time.sleep(.4)
@@ -75,13 +87,17 @@ def run():
             frames = 0
             hits = collections.Counter()
             first = {}
-            while time.monotonic() - started < (3 if step in (0, 4) else 1.5):
+            while time.monotonic() - started < (3 if step in (0, 4, 7) else 1.5):
                 data = cam.get_frame(.1)
                 if not data:
                     continue
                 elapsed = time.monotonic() - started
                 frames += 1
-                if hardware and elapsed > .3:
+                if step == 5 and elapsed > .5:
+                    assert data == cam.gst_manager.warnings[index]
+                if step == 7 and data == cam.gst_manager.warnings[index]:
+                    assert elapsed < 2.5
+                if hardware and step != 5 and elapsed > (2.5 if step == 7 else .3):
                     assert hash(data) in known[index], f"wrong USB source {index}"
                 for output in (web, rtsp):
                     output.send_frame(data, 1280, 720, cameras.config.DEFAULT_FPS)
@@ -91,10 +107,14 @@ def run():
                         continue
                     buf = sample.get_buffer()
                     rgb = buf.extract_dup(0, buf.get_size())
-                    if not hardware:
+                    if step == 5:
+                        if elapsed < .5:
+                            continue
+                        assert sum(rgb)/len(rgb) < 60, "expected dark warning image"
+                    elif not hardware:
                         levels = [sum(rgb[k::3]) for k in range(3)]
                         if levels[index] < 2 * max(levels[k] for k in range(3) if k != index):
-                            assert elapsed < .8, (name, index, "wrong colour")
+                            assert elapsed < (2.5 if step == 7 else .8), (name, index, "wrong colour")
                             continue
                     hits[name] += 1
                     first.setdefault(name, round(elapsed, 2))

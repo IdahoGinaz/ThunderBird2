@@ -15,15 +15,16 @@ def test_inactive_camera_stalls(monkeypatch):
     monkeypatch.setattr(health, "notify", notify)
     monitor = health.Health()
     monitor.update([0, None, 0], True)
-    notify.assert_not_called()
-    monitor.update([0, 0, 0], True)
     assert "READY=1" in notify.call_args.args[0]
-    clock.return_value = 3
-    monitor.update([3, 0, 3], True)
-    notify.assert_called_with("WATCHDOG=1")
+    assert "Unavailable cameras: 2" in notify.call_args.args[0]
+    monitor.update([0, 0, 0], True)
+    assert "All three feeds active" in notify.call_args.args[0]
     clock.return_value = 5
-    with pytest.raises(RuntimeError, match="camera 2"):
-        monitor.update([5, 0, 5], True)
+    monitor.update([5, 0, 5], True)
+    assert "Unavailable cameras: 2" in notify.call_args.args[0]
+    clock.return_value = 8
+    monitor.update([8, 0, 8], True)
+    notify.assert_called_with("WATCHDOG=1")
 
 
 def test_stalled_output(monkeypatch):
@@ -34,9 +35,17 @@ def test_stalled_output(monkeypatch):
         monitor.update([12]*3, False)
 
 
-def test_late_camera(monkeypatch):
-    devices = ["a", "b", "c"]
-    monkeypatch.setattr(health, "notify", Mock())
-    monkeypatch.setattr(health.time, "sleep", Mock())
-    monkeypatch.setattr(health, "resolve_devices", Mock(side_effect=[RuntimeError("missing"), devices]))
-    assert health.wait_for_devices() == devices
+def test_late_camera(tmp_path, monkeypatch):
+    path = "platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.2.4.4.2:1.0"
+    node = tmp_path / "video30"
+    # Windows does not permit colons in a physical USB symlink name.
+    resolve = Mock(side_effect=[FileNotFoundError(), node, node])
+    monkeypatch.setattr(pathlib.Path, "resolve", resolve)
+    with pytest.raises(FileNotFoundError):
+        health.resolve_device(1, tmp_path)
+    props = Mock(return_value=f"ID_PATH={path}\nID_VENDOR_ID=0c45\nID_MODEL_ID=0261")
+    monkeypatch.setattr(health.subprocess, "check_output", props)
+    assert health.resolve_device(1, tmp_path) == str(node)
+    props.return_value = "ID_MODEL_ID=wrong"
+    with pytest.raises(RuntimeError):
+        health.resolve_device(1, tmp_path)

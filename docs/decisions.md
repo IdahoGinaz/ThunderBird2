@@ -2,6 +2,8 @@
 
 Newest first. One or two lines each: what, why, date.
 
+- 2026-12-26 — Supersede all-input readiness after unplugging one Arducam stopped every stream. Independent USB workers retry per port. Serve an explicit unavailable image for the requested view. Keep systemd supervision for common failures.
+
 - 2026-12-26 — Bind cameras by USB port and device type. Require all three sources for readiness and restart the pipeline on stalls. Use systemd notification and watchdog rather than a second supervisor. Manual development temporarily takes over the cameras.
 
 - 2026-12-26 — Revised 720p default to 25 fps across capture and RTSP. At 30 fps camera 3 gave 43 JPEG warnings in 60 samples with all USB feeds running and none alone. At 25 fps no warnings in 80 samples per camera. Recheck under motion.

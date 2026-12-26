@@ -6,7 +6,9 @@
 - [x] Unit tests cover a late camera, stale unselected camera and no output progress. Pi hardware regression passed on both local receivers.
 - [x] 26 December — Pi reboot with hub powered. Service ready at 15.3 seconds with all three feeds, zero restarts. Windows FFmpeg decoded 10 frames each from MJPEG and RTSP over TCP. Logitech delivered about 15 fps.
 - [x] 26 December — Camera 3 unplugged for 34.5 s while viewing camera 1. All streams stopped. Second automatic restart restored all feeds 4.7 s after USB reappearance, with unchanged assignments. Owner reconnected VLC successfully.
-- [ ] Isolate individual camera failures so healthy views stay available. Indicate unavailable views explicitly and recover each returning camera without restarting the receivers.
+- [x] Isolated capture pipelines deployed on top of 9e7f866. Simulated camera 2 EOS and delayed return with synthetic and USB inputs. MJPEG and RTSP remained connected through the warning, healthy selection and recovery. Confirmed automatic startup with all three feeds on service restart.
+- [x] Camera 2 physically unplugged while viewing camera 1. VLC stayed connected, 15 fps delivery continued and camera 2 returned 1.1 seconds after USB identification. Same process, zero restarts.
+- [ ] Physically unplug the selected camera and verify the numbered warning and automatic return to live video.
 - [ ] Test physically delayed hub power and simultaneous power-up on the bench.
 
 Start here. Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.

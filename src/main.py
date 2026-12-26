@@ -21,7 +21,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(__file__))
 
 import config
-from service_health import Health, wait_for_devices
+from service_health import Health
 from camera_manager import CameraManager
 from view_logic import ViewLogicEngine
 from output_manager import OutputManager
@@ -90,18 +90,14 @@ class ThunderBird2:
         """
         logger.info("Setting up subsystems...")
         
-        gst = self.camera_manager.get_gst_manager()
-        if gst is not None:
-            gst.devices = wait_for_devices() if self.service else wait_for_devices(timeout=0)
-
-        # Detect cameras
+        # Check the capture backend. USB presence is handled independently.
         if not self.camera_manager.detect_cameras():
-            logger.error("Failed to detect cameras")
+            logger.error("Camera backend unavailable")
             return False
         
         # In GStreamer mode, we always have exactly 3 cameras (Logitech + 2x Arducam)
         num_cameras = 3
-        logger.info(f"Camera setup complete - {num_cameras} camera(s) detected")
+        logger.info(f"Camera setup complete - {num_cameras} camera slots")
         
         # Update ViewLogicEngine with actual camera count
         self.view_logic = ViewLogicEngine(num_cameras=num_cameras)
@@ -174,7 +170,7 @@ class ThunderBird2:
         Main event loop - capture frames and route to outputs.
         
         Architecture:
-        - GStreamer selects one compressed camera stream for all outputs.
+        - Select one compressed camera stream for all outputs.
         - Main loop: Sends frames to outputs, handles camera switching
         """
         logger.info("Entering main event loop")
@@ -191,8 +187,8 @@ class ThunderBird2:
             while self.is_running:
                 if getattr(self.view_logic.input_reader, "quit_requested", False):
                     break
-                if gst.failed:
-                    raise RuntimeError("GStreamer camera error")
+                if not all(worker.is_alive() for worker in gst.workers):
+                    raise RuntimeError("Camera worker exited unexpectedly")
                 health.update(gst.last_frames, False)
                 
                 try:

@@ -1,16 +1,4 @@
-"""
-ThunderBird2 — Camera Manager (GStreamer Production Version)
-
-Pure GStreamer pipeline for all camera operations.
-Architecture: All cameras run continuously, switching via input-selector.
-
-The selected camera supplies JPEG bytes directly to both streaming outputs.
-Optional detector branches decode separately.
-
-Author: Copilot
-Updated: 2026-12-10
-"""
-
+"""One independent GStreamer capture worker per USB camera, one selected JPEG."""
 import os
 import sys
 import logging
@@ -21,6 +9,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(__file__))
 
 import config
+from service_health import resolve_device, STALE_SECONDS
 
 try:
     import gi
@@ -37,36 +26,18 @@ logger = logging.getLogger("ThunderBird2.CameraManager")
 # ============================================================================
 
 class GStreamerCameraManager:
-    """
-    Manages all cameras via pure GStreamer pipeline.
-    
-    Design: All cameras start immediately. Switching changes selector pad.
-    No Python frame loop. No OpenCV. No dynamic pipeline creation.
-    """
-    
     def __init__(self):
-        """Initialize GStreamer camera manager."""
-        if not GST_AVAILABLE:
-            logger.error("GStreamer not available")
-            self.pipeline = None
-            return
-        
         Gst.init(None)
-        
-        self.pipeline = None
-        self.selector = None
-        self.frame_sink = None
-        self.loop = None
-        self.loop_thread = None
-        self.is_running = False
         self.active_camera = 0
-        self.devices = ("/dev/video0", "/dev/video2", "/dev/video6")
+        self.workers = []
+        self.stop_event = threading.Event()
+        self.changed = threading.Condition()
+        self.frames = [None] * 3
         self.last_frames = [None] * 3
-        self.failed = False
-        self.detection_sinks = {}  # camera_id -> appsink (only when detection enabled)
-        
-        logger.info("GStreamerCameraManager initialized")
-    
+        self.detection_sinks = {}
+        self.next_warning = 0
+        self.warnings = {}
+
     @staticmethod
     def _detection_tap_branches(camera_ids) -> str:
         """Extra tee branches: small, low-fps, leaky copies for object detection.
@@ -101,199 +72,122 @@ class GStreamerCameraManager:
         finally:
             buf.unmap(mapinfo)
     
-    def build_pipeline(self) -> bool:
-        """Build the GStreamer pipeline for ThunderBird2."""
-        if not GST_AVAILABLE or self.pipeline is not None:
-            return False
-        
-        try:
-            # Switch compressed frames before decoding. Every source must use
-            # the same geometry so an RTSP session survives camera changes.
-            pipeline_str = (
-                "input-selector name=sel sync-streams=true sync-mode=clock ! "
-                "appsink name=frame_sink sync=false max-buffers=1 drop=true wait-on-eos=false "
-            )
-            for index, device in enumerate(self.devices):
-                pipeline_str += (
-                    f"v4l2src device={device} name=cam{index} ! "
-                    f"image/jpeg,width=1280,height=720,framerate={config.DEFAULT_FPS}/1 ! "
-                    f"tee name=tee{index} ! queue leaky=downstream max-size-buffers=1 ! "
-                    f"sel.sink_{index} "
-                )
-            if config.DETECTION_ENABLED:
-                pipeline_str += self._detection_tap_branches(config.DETECTION_CAMERA_ROLES)
-            
-            self.pipeline = Gst.parse_launch(pipeline_str)
-            if self.pipeline is None:
-                logger.error("Failed to parse GStreamer pipeline")
-                return False
-            
-            # Monitor all input buffers, even when the selector ignores that camera.
-            for index in range(len(self.devices)):
-                source = self.pipeline.get_by_name(f"cam{index}")
-                source.get_static_pad("src").add_probe(
-                    Gst.PadProbeType.BUFFER, self._record_arrival, index)
+    def _source(self, index):
+        return f"v4l2src device={resolve_device(index)} name=cam{index}"
 
-            # Get selector element for switching
-            self.selector = self.pipeline.get_by_name("sel")
-            if self.selector is None:
-                logger.error("Failed to get selector element")
-                return False
-            
-            if config.DETECTION_ENABLED:
-                for cam_id in config.DETECTION_CAMERA_ROLES:
-                    self.detection_sinks[cam_id] = self.pipeline.get_by_name(f"det_sink{cam_id}")
-            
-            # Get appsink for frame capture
-            self.frame_sink = self.pipeline.get_by_name("frame_sink")
-            if self.frame_sink is None:
-                return False
-            self.selector.set_property("active-pad", self.selector.get_static_pad("sink_0"))
-            logger.info("GStreamer pipeline built successfully")
-            logger.info("Cameras in key order: %s", self.devices)
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error building pipeline: {e}")
-            return False
-    
-    def start(self) -> bool:
-        """Start the GStreamer pipeline."""
-        if self.pipeline is None:
-            if not self.build_pipeline():
-                return False
-        
-        try:
-            # Set up GLib main loop
-            self.loop = GLib.MainLoop()
-            self.loop_thread = threading.Thread(target=self._run_loop, daemon=True)
-            self.loop_thread.start()
-            
-            # Connect to pipeline bus for error/warning messages
-            bus = self.pipeline.get_bus()
-            bus.add_signal_watch()
-            bus.connect("message::error", self._on_error)
-            bus.connect("message::warning", self._on_warning)
-            
-            # Start pipeline
-            ret = self.pipeline.set_state(Gst.State.PLAYING)
-            if ret == Gst.StateChangeReturn.FAILURE:
-                logger.error("Failed to set pipeline to PLAYING")
-                return False
-            
-            self.is_running = True
-            logger.info("GStreamer pipeline PLAYING (all cameras running)")
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error starting pipeline: {e}")
-            return False
-    
-    def _record_arrival(self, pad, info, index):
-        self.last_frames[index] = time.monotonic()
-        return Gst.PadProbeReturn.OK
+    def _open(self, index):
+        spec = (
+            f"{self._source(index)} ! "
+            f"image/jpeg,width=1280,height=720,framerate={config.DEFAULT_FPS}/1 ! "
+            f"tee name=tee{index} ! queue leaky=downstream max-size-buffers=1 ! "
+            "appsink name=frame_sink sync=false max-buffers=1 drop=true wait-on-eos=false "
+        )
+        if config.DETECTION_ENABLED and index in config.DETECTION_CAMERA_ROLES:
+            spec += self._detection_tap_branches([index])
+        return Gst.parse_launch(spec)
 
-    def _on_error(self, bus, message):
-        self.failed = True
-        """Handle GStreamer error messages."""
-        err, debug = message.parse_error()
-        logger.error(f"GStreamer ERROR: {err.message}")
-        logger.error(f"Debug: {debug}")
-    
-    def _on_warning(self, bus, message):
-        """Handle GStreamer warning messages."""
-        warn, debug = message.parse_warning()
-        logger.warning(f"GStreamer WARNING: {warn.message}")
-    
-    def _run_loop(self):
-        """Run GLib main loop in background thread."""
-        try:
-            self.loop.run()
-        except Exception as e:
-            logger.error(f"GLib loop error: {e}")
-    
-    
-    def set_active_camera(self, camera_id: int) -> bool:
-        """
-        Switch to a different camera via input-selector.
-        
-        """
-        if self.selector is None or not self.is_running:
-            return False
-        
-        if camera_id == self.active_camera:
-            return True
-        
-        try:
-            pad = self.selector.get_static_pad(f"sink_{camera_id}")
-            if pad is None:
-                logger.error(f"Failed to get pad sink_{camera_id}")
-                return False
-            
-            self.selector.set_property("active-pad", pad)
-            if self.selector.get_property("active-pad") != pad:
-                return False
-            # Discard the single sample that may predate this switch.
-            self.frame_sink.emit("try-pull-sample", 0)
-            self.active_camera = camera_id
-            logger.info(f"Switched to camera {camera_id}")
-            
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error switching camera: {e}")
-            return False
-    
+    def _capture(self, index, pipe):
+        sink = pipe.get_by_name("frame_sink")
+        bus = pipe.get_bus()
+        if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("capture startup failed")
+        self.detection_sinks[index] = pipe.get_by_name(f"det_sink{index}")
+        started = time.monotonic()
+        first = True
+        while not self.stop_event.is_set():
+            msg = bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
+            if msg:
+                raise RuntimeError(msg.parse_error()[0].message if msg.type == Gst.MessageType.ERROR else "EOS")
+            sample = sink.emit("try-pull-sample", 150 * Gst.MSECOND)
+            if sample is None:
+                last = self.last_frames[index]
+                if time.monotonic() - (last or started) > (5 if first else STALE_SECONDS):
+                    raise RuntimeError("frame timeout")
+                continue
+            buf = sample.get_buffer()
+            with self.changed:
+                self.frames[index] = buf.extract_dup(0, buf.get_size())
+                self.last_frames[index] = time.monotonic()
+                if index == self.active_camera:
+                    self.changed.notify_all()
+            if first:
+                logger.info("Camera %s online", index + 1)
+                first = False
+
+    def _worker(self, index):
+        previous = None
+        while not self.stop_event.is_set():
+            pipe = None
+            try:
+                pipe = self._open(index)
+                self._capture(index, pipe)
+            except Exception as exc:
+                if previous != str(exc) or self.last_frames[index] is not None:
+                    logger.warning("Camera %s offline, retrying: %s", index + 1, exc)
+                    previous = str(exc)
+            finally:
+                with self.changed:
+                    self.frames[index] = self.last_frames[index] = None
+                    self.changed.notify_all()
+                self.detection_sinks.pop(index, None)
+                if pipe is not None:
+                    pipe.set_state(Gst.State.NULL)
+            self.stop_event.wait(1)
+
+    def detect_cameras(self):
+        return all(Gst.ElementFactory.find(name) for name in ("v4l2src", "appsink", "tee", "queue"))
+
+    def start(self):
+        import cv2
+        import numpy as np
+        self.stop_event.clear()
+        self.workers = []
+        for index in range(3):
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+            cv2.putText(image, f"CAMERA {index+1} UNAVAILABLE", (90, 350),
+                        cv2.FONT_HERSHEY_SIMPLEX, 2.6, (0, 180, 255), 6, cv2.LINE_AA)
+            cv2.putText(image, "Waiting for live video", (270, 460),
+                        cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4, cv2.LINE_AA)
+            ok, jpeg = cv2.imencode(".jpg", image)
+            if not ok:
+                raise RuntimeError("Cannot create camera warning")
+            self.warnings[index] = jpeg.tobytes()
+            worker = threading.Thread(target=self._worker, args=(index,), daemon=True)
+            self.workers.append(worker)
+            worker.start()
+        return True
+
     def stop(self):
-        """Stop the GStreamer pipeline."""
-        if not self.is_running:
-            return
-        
-        try:
-            self.is_running = False
-            
-            if self.pipeline:
-                self.pipeline.set_state(Gst.State.NULL)
-            
-            if self.loop:
-                self.loop.quit()
-            
-            if self.loop_thread and self.loop_thread.is_alive():
-                self.loop_thread.join(timeout=2)
-            
-            logger.info("GStreamer pipeline stopped")
-            
-        except Exception as e:
-            logger.error(f"Error stopping pipeline: {e}")
-    
-    def detect_cameras(self) -> bool:
-        """Detect if cameras are available."""
-        # In pure GStreamer, cameras are auto-detected on pipeline start
-        return self.pipeline is not None or self.build_pipeline()
-    
-    def get_frame(self, timeout: float = 1.0):
-        """Pull only the latest JPEG. No Python-side backlog."""
-        if not self.is_running:
-            return None
-        sample = self.frame_sink.emit("try-pull-sample", int(timeout * Gst.SECOND))
-        if sample is None:
-            return None
-        buf = sample.get_buffer()
-        return buf.extract_dup(0, buf.get_size())
+        self.stop_event.set()
+        for worker in self.workers:
+            worker.join(timeout=1)
+
+    def set_active_camera(self, camera_id):
+        if camera_id not in range(3):
+            return False
+        with self.changed:
+            self.active_camera = camera_id
+            self.next_warning = 0
+        return True
+
+    def get_frame(self, timeout=1.0):
+        with self.changed:
+            i = self.active_camera
+            if self.frames[i] is None:
+                self.changed.wait(min(timeout, 1 / config.DEFAULT_FPS))
+            now = time.monotonic()
+            if self.last_frames[i] is None or now - self.last_frames[i] > STALE_SECONDS:
+                if now < self.next_warning:
+                    return None
+                self.next_warning = now + 1 / config.DEFAULT_FPS
+                return self.warnings[i]
+            data, self.frames[i] = self.frames[i], None
+            return data
 
 
 class CameraManager:
-    """
-    Camera manager that uses GStreamer pipeline.
-    
-    Architecture:
-    - GStreamer v4l2src: Gets frames from cameras
-    - GStreamer pipeline: Runs all cameras, selects active, handles display
-    - appsink: Provides frames to application for Motion JPEG/RTSP output
-    
-    No OpenCV conflict - only GStreamer accesses the cameras.
-    """
-    
+    """Application interface to independent camera capture."""
+
     def __init__(self):
         """Initialize camera manager."""
         if GST_AVAILABLE:
@@ -322,7 +216,7 @@ class CameraManager:
             self.gst_manager.stop()
     
     def set_active_camera(self, camera_id: int) -> bool:
-        """Switch to active camera (instant via input-selector)."""
+        """Select the next frame source."""
         if self.use_gstreamer:
             return self.gst_manager.set_active_camera(camera_id)
         return False
