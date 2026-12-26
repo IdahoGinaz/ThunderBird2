@@ -32,6 +32,9 @@ if ($Test) {
     }
 }
 
+python -m pytest tests -q
+if ($LASTEXITCODE -ne 0) { $allPassed = $false }
+
 Write-Host ""
 if ($allPassed) {
     Write-Host "All validations passed!" -ForegroundColor Green

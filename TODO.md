@@ -1,9 +1,45 @@
 # TODO
 
+## Next session — confirm MJPEG and cold-start behaviour
+
+Start here. Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.
+
+**Keep RTSP, MJPEG, RCA and USB DVR available as independent options.** The Android head unit is unavailable. Use simulated feeds and available receivers now. Defer head unit compatibility tests and any choice of primary output. RCA and USB DVR are currently placeholders.
+
+### First task — follow the selected frame to the receiver
+
+- [x] Owner confirmed keys 1/2/3 change the picture in the VS Code terminal. About half a second of Wi-Fi delay observed on 1 and 2. Corrected yellow clipping and reduced JPEG errors in Pi tests. Both loopback receivers passed again at 25 fps.
+- [ ] Check both Arducams visually at 25 fps with movement, including after USB power cycling. Verify the colour defaults persist and check camera 3 for block artefacts.
+
+- [x] 2026-12-26 — Windows and Pi aligned at 61d567a. Owner reported patchy video and no picture change with python3 src/main.py. Original loopback colour test measured 10.7 source fps on camera 1 and failed on camera 2. Further baseline timings unavailable.
+- [x] Removed obsolete Frame helper. Both validation scripts now run pytest. Windows passed 10 tests. Pi lacks pytest, so use the standalone checks below.
+- [x] Pi: `python3 tests/verify_streams.py` passed MJPEG and RTSP colour checks 1 → 2 → 3 → 1, plus RTSP reconnect on 2. First observed new colour in 0.03–0.07 s MJPEG and 0.10 s RTSP on ordinary switches. Loopback only.
+- [x] Selected JPEG feeds both streams with bounded queues. `python3 tests/verify_streams.py --hardware` verified USB source identity before output and decoded both streams at every step. Approximate source rate 24–31 fps in short samples. Full app accepted simulated terminal keys 1 → 2 → 3 → 1 and q. Tested changes deployed on top of 61d567a.
+- [x] 2026-12-26 — Owner verified good switching, colours and expected streaming smoothness in VLC on the patched 720p25 build based on 61d567a. Exact receiver FPS and latency were not measured.
+- [ ] Repeat 1 → 2 → 3 → 1 in a browser on the patched MJPEG stream with distinct moving subjects. Check delay and camera 3 artefacts.
+
+**Done when** the regression test catches the original fault and passes after the fix. Track Pi verification separately until both streams show the requested live subject on every switch. Tag a known working revision once verified.
+
+### Then — make failures visible
+
+- [ ] Fix `detect_cameras()` treating a Boolean `False` as success. Check startup, selection and frame delivery results before logging success. Retry failed switches.
+- [ ] Track frame age and output health independently. Make missing or stale video obvious, reconnect cameras and recover failed pipelines. Test unplug, replug, failed startup and loss of one output while another is running.
+- [ ] Centralise device assignments, formats, dimensions, FPS, ports and output settings. Allow individual or simultaneous outputs. Report unsupported targets accurately.
+- [ ] Use discovery and stable USB identities or port paths for the two identical Arducams. Persist left, right and rear roles. Test reordered, missing and replaced devices. Prompt for reassignment when ambiguous.
+- [ ] Map indicators to distinct roles (both currently select index 1). Simulate flashing, cancellation delay, hazards, reverse and manual override before wiring. Agree priority and fallback behaviour.
+
+### Follow-up work
+
+- [ ] Benchmark CPU, FPS, frame age and latency before and after reducing RGB/JPEG conversions. Test multiple clients and mixed camera resolutions.
+- [ ] Add a keyboard setup screen with previews, role assignment, mirroring and cropping. Evaluate split views for normal driving, turns and reverse.
+- [ ] Add diagnostics, bounded logs, systemd supervision and controlled shutdown. Test repeated boots, recovery, endurance and rollback before vehicle trials.
+- [ ] When the head unit returns, evaluate RCA and USB DVR compatibility, formats, latency and ignition-cycle behaviour alongside network options. Record results per output.
+- [ ] Consolidate overlapping session notes and backup implementations after review. Align README, setup, hardware and assistant instructions. Record design decisions in `docs/decisions.md` and distinguish simulated, bench-tested and installed results.
+
 ## Goal (definition of done)
 Raspberry Pi continuously captures from 3 USB cameras, switches views based on truck turn signals (GPIO + CAN), outputs video to Android head unit via USB DVR + RCA composite + RTSP. Auto-detects camera changes and prompts setup menu. Auto-starts and restart-on-failure via systemd.
 
-## Now — Phase 1: Foundation
+## Phase 1: Foundation
 - [x] SSH key setup and Pi connectivity (manual method documented)
 - [x] Fill hardware documentation (pinout, power, network devices)
 - [x] Create config.py with centralized constants
@@ -66,7 +102,7 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
   - [x] Transitioned from videotestsrc test pattern to live camera frame injection
   - [x] Application deployed and frames being captured successfully (~7 fps)
   - [x] **✅ LIVE CAMERA VIDEO CONFIRMED WORKING IN VLC** (rtsp://thunderbird2.local:8554/camera)
-- [x] **Camera switching logic fully implemented and tested**
+- [ ] **Revalidate camera switching on the current revision** (earlier results below)
   - [x] Keyboard input successfully selects cameras (1/2/3)
   - [x] ViewLogicEngine priority system verified (manual > reverse > turn > normal)
   - [x] Comprehensive test suite created (7 unit tests, all passing)
@@ -111,9 +147,10 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
 - [x] View logic stub created
 - [x] Output manager stub created
 - [x] Main application entry point created
-- [x] All self-tests passing
+- [ ] Recheck self-tests and pytest after the GStreamer migration
 
 ## Known issues / open questions
+- **Truck year**: Resolve 2007 in the hardware notes versus 2017 in the README before selecting CAN or wiring references.
 - **Octocoupler GPIO mapping**: Not yet wired — waiting for pinout diagram (8 channels: left indicator, right indicator, reverse, brake, 4 spares)
 - **CAN bus configuration**: Nissan Atlas 2007 CAN IDs TBD — need service manual or forum post
 - **Android head unit video codec**: Need to confirm supported codecs (H.264, MJPEG, etc.) and USB DVR mode behavior

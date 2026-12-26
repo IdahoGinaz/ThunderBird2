@@ -3,6 +3,7 @@
 
 set -e  # Exit on first error
 
+cd "$(dirname "$0")/.."
 echo "=== Python Syntax Check ==="
 for file in src/*.py; do
     printf "  %-30s " "$file"
@@ -16,8 +17,8 @@ done
 
 echo ""
 echo "=== Running Self-Tests ==="
-cd "$(dirname "$0")/.."
 python3 src/main.py --test
+python3 -m pytest tests -q
 
 echo ""
 echo "✓ All validations passed!"

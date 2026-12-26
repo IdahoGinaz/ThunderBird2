@@ -126,7 +126,8 @@ class ThunderBird2:
         
         logger.info("Starting ThunderBird2...")
         
-        self.camera_manager.start()
+        if not self.camera_manager.start():
+            raise RuntimeError("Camera pipeline failed to start")
         self.view_logic.start()
         self.output_manager.start()
         
@@ -160,12 +161,11 @@ class ThunderBird2:
         Main event loop - capture frames and route to outputs.
         
         Architecture:
-        - GStreamer pipeline: Handles display with instant camera switching
-        - OpenCV frame capture: Gets frames for Motion JPEG/RTSP outputs
+        - GStreamer selects one compressed camera stream for all outputs.
         - Main loop: Sends frames to outputs, handles camera switching
         """
         logger.info("Entering main event loop")
-        logger.info("GStreamer pipeline running (display), OpenCV capturing (outputs)")
+        logger.info("GStreamer selected JPEG stream feeding outputs")
         
         try:
             frame_count = 0
@@ -175,6 +175,8 @@ class ThunderBird2:
             last_log_time = time.time()
             
             while self.is_running:
+                if getattr(self.view_logic.input_reader, "quit_requested", False):
+                    break
                 loop_count += 1
                 
                 try:
@@ -183,11 +185,13 @@ class ThunderBird2:
                     
                     # If camera changed, switch it everywhere
                     if active_camera != last_active_camera:
-                        self.camera_manager.set_active_camera(active_camera)
+                        if not self.camera_manager.set_active_camera(active_camera):
+                            time.sleep(0.05)
+                            continue
                         last_active_camera = active_camera
                     
-                    # Get frame from OpenCV capture thread
-                    frame = self.camera_manager.get_frame(timeout=0.001)
+                    # Pull the selected camera JPEG
+                    frame = self.camera_manager.get_frame(timeout=0.04)
                     
                     if frame is None:
                         # No frame yet, skip
@@ -199,9 +203,11 @@ class ThunderBird2:
                         frame,
                         1280,  # width
                         720,   # height
-                        30     # fps
+                        config.DEFAULT_FPS
                     )
                     
+                    if not success:
+                        continue
                     frame_count += 1
                     
                     # Log stats periodically

@@ -76,7 +76,8 @@ CAMERA_FORMATS = {
 # Default camera resolution (can be overridden via setup menu)
 # NOTE: 720P recommended for 15+ fps performance; 1080P may only give 5-7 fps
 DEFAULT_RESOLUTION = "720P"
-DEFAULT_FPS = 30
+# Three concurrent 720p USB feeds produced damaged JPEGs at 30 fps on this hub.
+DEFAULT_FPS = 25
 
 # ============================================================================
 # VIDEO OUTPUT PIPELINE

@@ -1,4 +1,10 @@
-# ThunderBird2 Motion JPEG Streaming - Verification Report
+# ThunderBird2 streaming verification
+
+## 26 December 2026 — 720p25
+
+The owner confirmed good switching, colours and expected playback smoothness in VLC on the Pi build based on 61d567a with local changes. The 25 fps figure is the configured capture rate. Both MJPEG and RTSP passed Pi loopback tests. Browser playback after the colour and frame-rate changes, sustained motion on camera 3 and USB power-cycle persistence remain open.
+
+## Historical MJPEG test
 
 **Date**: 2026-12-10  
 **Status**: ✅ **WORKING** - Motion JPEG streaming over HTTP verified

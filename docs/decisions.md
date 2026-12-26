@@ -2,6 +2,11 @@
 
 Newest first. One or two lines each: what, why, date.
 
+- 2026-12-26 — Revised 720p default to 25 fps across capture and RTSP. At 30 fps camera 3 gave 43 JPEG warnings in 60 samples with all USB feeds running and none alone. At 25 fps no warnings in 80 samples per camera. Recheck under motion.
+- 2026-12-26 — Restored Arducam contrast 32, saturation 64, hue 0 and automatic white balance on both units. Prior settings were 64, 100, −20/0 and manual 4500 K. Verified across stream restarts only.
+
+- 2026-12-26 — Select 1280×720 MJPEG at 30 fps before decoding. All three present USB cameras support it. Decode optional detector taps separately. Share one low-latency RTSP encoder and wake MJPEG clients once per new frame. Keep output choices open pending head unit tests.
+
 - 2026-12-25 — **Object detection design**: separate low-fps, leaky, downscaled tee taps + own thread + OpenCV DNN backend (no new deps), gated by `DETECTION_ENABLED`. Keeps the display path unaffected and detector swappable; mirrors first.
 - 2026-11-25 — **GStreamer appsrc caps format**: Caps must be element property (caps="...") not separate element in pipeline string. Fixes silent pipeline parse failures and unblocks RTSP frame injection.
 - 2026-11-25 — **GLib.MainLoop for RTSP server**: RTSPServer.attach(None) doesn't work - requires GLib.MainLoop in background thread. Allows async RTSP client handling without blocking main app loop.

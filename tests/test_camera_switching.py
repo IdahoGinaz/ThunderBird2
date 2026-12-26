@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 """
-Test camera switching with keyboard input over RTSP stream.
-
-Tests:
-  1. Keyboard input successfully switches between cameras
-  2. Active camera reflects correctly in ViewLogicEngine
-  3. RTSP receives frames from the correct camera after switching
-  4. Frame data updates when camera is switched
+Test view logic with simulated keyboard state. See verify_streams.py for video tests.
 
 Usage:
     python -m pytest tests/test_camera_switching.py -v
@@ -22,16 +16,9 @@ from io import StringIO
 from unittest.mock import Mock, MagicMock, patch
 from dataclasses import dataclass
 
-# Fix encoding for Windows console
-if sys.platform == "win32":
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from view_logic import ViewLogicEngine, KeyboardInputReader, InputSignals
-from camera_manager import Frame
 
 # Configure logging for tests
 logging.basicConfig(level=logging.DEBUG)
@@ -40,28 +27,12 @@ logging.basicConfig(level=logging.DEBUG)
 # TEST FIXTURES & DATA
 # ============================================================================
 
-def create_mock_frame(camera_id: int, width: int = 1920, height: int = 1080, fps: int = 30) -> Frame:
-    """Create a mock frame object for testing."""
-    return Frame(
-        data=b"JPEG_DATA_" + str(camera_id).encode() * 100,  # Distinct data per camera
-        width=width,
-        height=height,
-        fps=fps,
-        timestamp=time.time(),
-        camera_id=camera_id,
-        format="JPEG"
-    )
-
-# ============================================================================
-# TEST CASES
-# ============================================================================
-
 def test_keyboard_input_camera_selection():
     """Test that keyboard input correctly selects cameras 1, 2, 3."""
     print("\n=== Test: Keyboard Input Camera Selection ===")
     
     reader = KeyboardInputReader(num_cameras=3)
-    reader.start()
+    # Simulate inputs without reading the real terminal.
     
     # Simulate pressing '1' (should select camera 0)
     with patch("sys.stdin") as mock_stdin:
@@ -97,7 +68,6 @@ def test_view_logic_camera_switching():
     engine = ViewLogicEngine(num_cameras=3)
     reader = KeyboardInputReader(num_cameras=3)
     engine.set_input_reader(reader)
-    reader.start()
     
     # Test camera 0 (front)
     reader.signals.manual_camera = 0
@@ -147,7 +117,6 @@ def test_priority_manual_override():
     engine = ViewLogicEngine(num_cameras=3)
     reader = KeyboardInputReader(num_cameras=3)
     engine.set_input_reader(reader)
-    reader.start()
     
     # Set reverse to True
     reader.signals.reverse = True
@@ -179,7 +148,6 @@ def test_view_change_callback():
     engine = ViewLogicEngine(num_cameras=3)
     reader = KeyboardInputReader(num_cameras=3)
     engine.set_input_reader(reader)
-    reader.start()
     
     # Track callback invocations
     callback_views = []
@@ -218,7 +186,6 @@ def test_turn_signals():
     engine = ViewLogicEngine(num_cameras=3)
     reader = KeyboardInputReader(num_cameras=3)
     engine.set_input_reader(reader)
-    reader.start()
     
     # Test left turn signal
     reader.signals.left_indicator = True
@@ -251,7 +218,6 @@ def test_dynamic_camera_count():
     
     # Test with 2 cameras
     reader = KeyboardInputReader(num_cameras=2)
-    reader.start()
     
     reader.current_camera = 0
     reader.signals.manual_camera = 0
@@ -269,7 +235,6 @@ def test_dynamic_camera_count():
     
     # Test with 4 cameras
     reader = KeyboardInputReader(num_cameras=4)
-    reader.start()
     
     for cam in range(4):
         reader.current_camera = cam
@@ -290,7 +255,6 @@ def test_full_switching_cycle():
     engine = ViewLogicEngine(num_cameras=3)
     reader = KeyboardInputReader(num_cameras=3)
     engine.set_input_reader(reader)
-    reader.start()
     
     # Simulate a full cycle of user interactions
     sequence = [

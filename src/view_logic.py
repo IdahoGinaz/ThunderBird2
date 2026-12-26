@@ -108,6 +108,7 @@ class KeyboardInputReader(InputReader):
         self.signals = InputSignals()
         self.original_settings = None
         self.input_thread = None
+        self.quit_requested = False
         logger.info(f"KeyboardInputReader created - supporting {num_cameras} camera(s)")
         self._print_help()
     
@@ -165,12 +166,10 @@ class KeyboardInputReader(InputReader):
                     if sys.stdin in select.select([sys.stdin], [], [], 0.1)[0]:
                         key = sys.stdin.read(1).lower()
                         if not key:
-                            continue
-                        
-                        if key == 'q':
-                            raise KeyboardInterrupt("User quit via keyboard")
-                        elif ord(key) == 3:  # Ctrl+C
-                            raise KeyboardInterrupt("Ctrl+C pressed")
+                            break
+                        if key in ('q', '\x03'):
+                            self.quit_requested = True
+                            break
                         elif key.isdigit():
                             cam_num = int(key)
                             if 1 <= cam_num <= self.num_cameras:

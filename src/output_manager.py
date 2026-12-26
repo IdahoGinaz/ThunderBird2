@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(__file__))
 from config import (
+    DEFAULT_FPS,
     RTSP_ENABLED,
     RTSP_HOST,
     RTSP_PORT,
@@ -177,7 +178,9 @@ class RTSPOutput(OutputTarget):
             self.glib_thread.start()
             
             # Attach server to the main loop
-            self.server.attach(self.glib_loop.get_context())
+            self.source_id = self.server.attach(self.glib_loop.get_context())
+            if not self.source_id:
+                raise RuntimeError("RTSP bind failed")
             
             self.is_running = True
             self.stats.is_active = True
@@ -198,7 +201,7 @@ class RTSPOutput(OutputTarget):
             logger.error(f"GLib main loop error: {e}")
     
     def _create_media_factory(self):
-        """Create RTSP media factory with per-client pipelines."""
+        """Create RTSP media factory with one shared live encoder."""
         try:
             GstRtspServer = self.GstRtspServer
             Gst = self.Gst
@@ -211,31 +214,36 @@ class RTSPOutput(OutputTarget):
                 def do_create_element(self, url):
                     # Create pipeline with appsrc for live frame injection
                     pipeline_str = (
-                        "appsrc name=source is-live=true do-timestamp=false "
-                        "caps=\"image/jpeg,width=1920,height=1080\" ! "
-                        "jpegdec ! "
+                        "appsrc name=source is-live=true do-timestamp=true format=time max-buffers=1 leaky-type=downstream "
+                        f"caps=\"image/jpeg,width=1280,height=720,framerate={DEFAULT_FPS}/1\" ! "
+                        "jpegparse ! jpegdec ! "
                         "videoscale ! video/x-raw,width=1280,height=720 ! "
                         "videoconvert ! "
-                        "x264enc speed-preset=ultrafast bitrate=2000 ! "
-                        "rtph264pay name=pay0 pt=96"
+                        f"x264enc tune=zerolatency speed-preset=ultrafast key-int-max={DEFAULT_FPS} bitrate=2000 ! "
+                        "rtph264pay config-interval=1 name=pay0 pt=96"
                     )
                     
                     pipeline = Gst.parse_launch(pipeline_str)
                     if not pipeline:
                         raise Exception("Failed to parse pipeline")
                     
-                    # Capture first appsrc element for frame injection
-                    source = pipeline.get_by_name("source")
-                    if source and not parent_self.appsrc:
-                        with parent_self.lock:
-                            if not parent_self.appsrc:
-                                parent_self.appsrc = source
-                                logger.info("Captured appsrc element from RTSP pipeline")
-                    
                     return pipeline
-            
+
+            def configure_media(factory, media):
+                source = media.get_element().get_by_name("source")
+
+                def release(_media):
+                    with parent_self.lock:
+                        if parent_self.appsrc == source:
+                            parent_self.appsrc = None
+
+                media.connect("unprepared", release)
+                with parent_self.lock:
+                    parent_self.appsrc = source
+
             factory = RTSPMediaFactory()
-            factory.set_shared(False)  # Create new pipeline per client
+            factory.connect("media-configure", configure_media)
+            factory.set_shared(True)
             # Don't suspend - keep encoding even when no clients connected
             factory.set_suspend_mode(GstRtspServer.RTSPSuspendMode.NONE)
             
@@ -258,6 +266,8 @@ class RTSPOutput(OutputTarget):
         try:
             self.is_running = False
             
+            from gi.repository import GLib
+            GLib.source_remove(self.source_id)
             # Stop GLib main loop
             if self.glib_loop:
                 self.glib_loop.quit()
@@ -299,29 +309,23 @@ class RTSPOutput(OutputTarget):
                 self.stats.bytes_sent += len(frame_data)
                 return True
             
+            with self.lock:
+                source = self.appsrc
+            if source is None:
+                return True  # Listening, no RTSP session yet
             Gst = self.Gst
-            
+
             # Create buffer from JPEG frame data
             buf = Gst.Buffer.new_wrapped(frame_data)
             # Set duration based on frame rate
             buf.duration = Gst.SECOND // fps if fps > 0 else 33 * Gst.MSECOND
             
-            # Push buffer to appsrc element if available
-            # (created when first client connects)
-            if self.appsrc:
-                with self.lock:
-                    try:
-                        result = self.appsrc.emit("push-buffer", buf)
-                        if result != Gst.FlowReturn.OK:
-                            logger.debug(f"GStreamer push-buffer returned: {result}")
-                            self.stats.errors += 1
-                            return False
-                    except Exception as e:
-                        logger.debug(f"Error pushing buffer to appsrc: {e}")
-                        self.stats.errors += 1
-                        return False
-            # else: appsrc not ready yet (no clients connected), just buffer the frame
-            
+            result = source.emit("push-buffer", buf)
+            if result != Gst.FlowReturn.OK:
+                if result == Gst.FlowReturn.FLUSHING:
+                    return False
+                self.stats.errors += 1
+                return False
             self.stats.frames_sent += 1
             self.stats.bytes_sent += len(frame_data)
             return True
@@ -447,12 +451,13 @@ class MotionJPEGOutput(OutputTarget):
         self.port = port
         self.server = None
         self.server_thread = None
-        self.frame_lock = threading.Lock()
+        self.frame_lock = threading.Condition()
+        self.sequence = 0
         self.latest_frame = None
         
         try:
-            from http.server import HTTPServer, BaseHTTPRequestHandler
-            self.HTTPServer = HTTPServer
+            from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+            self.HTTPServer = ThreadingHTTPServer
             self.BaseHTTPRequestHandler = BaseHTTPRequestHandler
             logger.info(f"MotionJPEGOutput: Ready for HTTP streaming on {host}:{port}/stream")
         except ImportError:
@@ -476,28 +481,32 @@ class MotionJPEGOutput(OutputTarget):
                     self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=frame')
                     self.end_headers()
                     
+                    seen = 0
+                    self.connection.settimeout(2)
                     while parent_self.is_running:
                         with parent_self.frame_lock:
-                            if parent_self.latest_frame:
-                                try:
-                                    self.wfile.write(b'--frame\r\n')
-                                    self.wfile.write(b'Content-Type: image/jpeg\r\n')
-                                    self.wfile.write(f'Content-Length: {len(parent_self.latest_frame)}\r\n\r\n'.encode())
-                                    self.wfile.write(parent_self.latest_frame)
-                                    self.wfile.write(b'\r\n')
-                                except:
-                                    break
-                        
-                        time.sleep(0.001)  # Avoid busy loop
-                
+                            parent_self.frame_lock.wait_for(
+                                lambda: parent_self.sequence != seen or not parent_self.is_running
+                            )
+                            if not parent_self.is_running:
+                                return
+                            frame = parent_self.latest_frame
+                            seen = parent_self.sequence
+                        try:
+                            self.wfile.write(b'--frame\r\nContent-Type: image/jpeg\r\n')
+                            self.wfile.write(f'Content-Length: {len(frame)}\r\n\r\n'.encode())
+                            self.wfile.write(frame)
+                            self.wfile.write(b'\r\n')
+                        except OSError:
+                            return
+
                 def log_message(self, format, *args):
                     pass  # Suppress logging
             
             self.server = self.HTTPServer((self.host, self.port), MotionJPEGHandler)
             self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-            self.server_thread.start()
-            
             self.is_running = True
+            self.server_thread.start()
             self.stats.is_active = True
             logger.info(f"Motion JPEG HTTP server started on {self.host}:{self.port}/stream")
         
@@ -510,8 +519,11 @@ class MotionJPEGOutput(OutputTarget):
             return
         
         self.is_running = False
+        with self.frame_lock:
+            self.frame_lock.notify_all()
         if self.server:
             self.server.shutdown()
+            self.server.server_close()
             self.server = None
         
         self.stats.is_active = False
@@ -522,6 +534,8 @@ class MotionJPEGOutput(OutputTarget):
         try:
             with self.frame_lock:
                 self.latest_frame = frame_data
+                self.sequence += 1
+                self.frame_lock.notify_all()
             
             self.stats.frames_sent += 1
             self.stats.bytes_sent += len(frame_data)
