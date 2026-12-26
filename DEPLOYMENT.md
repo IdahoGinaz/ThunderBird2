@@ -1,5 +1,7 @@
 # ThunderBird2 Deployment Guide
 
+See [automatic startup and interactive testing](docs/setup.md#automatic-camera-startup-26-december-2026). Review local Pi changes before pulling. Reinstall changed service units separately.
+
 ## Quick Start
 
 ### Deploying from Local PC to Pi
@@ -15,7 +17,7 @@ git commit -m "Your message"
 git push origin main
 
 # 4. Deploy to Pi (single command)
-ssh thunderbird2@thunderbird2.local "cd ~ && git pull origin main && python3 src/main.py"
+ssh thunderbird2@thunderbird2.local "cd ~ && git pull --ff-only origin main && sudo systemctl restart thunderbird2"
 ```
 
 ## SSH Connection Details
@@ -36,12 +38,12 @@ ssh thunderbird2@thunderbird2.local "cd ~ && git pull origin main"
 
 ### Start Application
 ```bash
-ssh thunderbird2@thunderbird2.local "cd ~ && python3 src/main.py"
+ssh -t thunderbird2@thunderbird2.local "cd ~ && bash scripts/manual.sh"
 ```
 
 ### Deploy + Start (One Command)
 ```bash
-ssh thunderbird2@thunderbird2.local "cd ~ && git pull origin main && python3 src/main.py"
+ssh thunderbird2@thunderbird2.local "cd ~ && git pull --ff-only origin main && sudo systemctl restart thunderbird2"
 ```
 
 ### Check What Version is Running
@@ -58,8 +60,10 @@ ssh thunderbird2@thunderbird2.local "cd ~ && git status"
 
 ### Stop Running Application
 ```bash
-ssh thunderbird2@thunderbird2.local "pkill -f 'python3.*main.py'"
+ssh thunderbird2@thunderbird2.local "sudo systemctl stop thunderbird2"
 ```
+
+Disable and stop thunderbird2.service before rolling back to a manual-only version. Preserve local edits first.
 
 ### Revert to Previous Version
 ```bash
@@ -152,7 +156,7 @@ jobs:
       - name: Deploy to Pi
         run: |
           ssh -i ${{secrets.PI_SSH_KEY}} thunderbird2@thunderbird2.local \
-            "cd ~ && git pull origin main && python3 src/main.py"
+            "cd ~ && git pull --ff-only origin main && sudo systemctl restart thunderbird2"
 ```
 
 ## Keyboard Controls (Local Terminal)

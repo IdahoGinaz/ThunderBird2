@@ -60,6 +60,9 @@ class GStreamerCameraManager:
         self.loop_thread = None
         self.is_running = False
         self.active_camera = 0
+        self.devices = ("/dev/video0", "/dev/video2", "/dev/video6")
+        self.last_frames = [None] * 3
+        self.failed = False
         self.detection_sinks = {}  # camera_id -> appsink (only when detection enabled)
         
         logger.info("GStreamerCameraManager initialized")
@@ -110,9 +113,9 @@ class GStreamerCameraManager:
                 "input-selector name=sel sync-streams=true sync-mode=clock ! "
                 "appsink name=frame_sink sync=false max-buffers=1 drop=true wait-on-eos=false "
             )
-            for index, device in enumerate((0, 2, 6)):
+            for index, device in enumerate(self.devices):
                 pipeline_str += (
-                    f"v4l2src device=/dev/video{device} name=cam{index} ! "
+                    f"v4l2src device={device} name=cam{index} ! "
                     f"image/jpeg,width=1280,height=720,framerate={config.DEFAULT_FPS}/1 ! "
                     f"tee name=tee{index} ! queue leaky=downstream max-size-buffers=1 ! "
                     f"sel.sink_{index} "
@@ -125,6 +128,12 @@ class GStreamerCameraManager:
                 logger.error("Failed to parse GStreamer pipeline")
                 return False
             
+            # Monitor all input buffers, even when the selector ignores that camera.
+            for index in range(len(self.devices)):
+                source = self.pipeline.get_by_name(f"cam{index}")
+                source.get_static_pad("src").add_probe(
+                    Gst.PadProbeType.BUFFER, self._record_arrival, index)
+
             # Get selector element for switching
             self.selector = self.pipeline.get_by_name("sel")
             if self.selector is None:
@@ -141,7 +150,7 @@ class GStreamerCameraManager:
                 return False
             self.selector.set_property("active-pad", self.selector.get_static_pad("sink_0"))
             logger.info("GStreamer pipeline built successfully")
-            logger.info("Cameras: /dev/video0, /dev/video2, /dev/video6")
+            logger.info("Cameras in key order: %s", self.devices)
             return True
             
         except Exception as e:
@@ -180,7 +189,12 @@ class GStreamerCameraManager:
             logger.error(f"Error starting pipeline: {e}")
             return False
     
+    def _record_arrival(self, pad, info, index):
+        self.last_frames[index] = time.monotonic()
+        return Gst.PadProbeReturn.OK
+
     def _on_error(self, bus, message):
+        self.failed = True
         """Handle GStreamer error messages."""
         err, debug = message.parse_error()
         logger.error(f"GStreamer ERROR: {err.message}")

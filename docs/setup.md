@@ -21,6 +21,35 @@ pip install -e .
 ssh thunderbird2@thunderbird2.local
 ```
 
+### Automatic camera startup (26 December 2026)
+
+The Pi runs `thunderbird2.service` as the thunderbird2 user. The service selects camera 1 (Logitech). It needs no SSH login. It does not read keyboard input. Service IP policy permits localhost and 192.168.178.0/24. Both streams are unencrypted and unauthenticated. Use a trusted bench network only.
+
+Run these commands in the Pi SSH terminal:
+
+```bash
+cd ~
+systemctl status thunderbird2 --no-pager
+journalctl -u thunderbird2 -b -n 30 --no-pager
+bash scripts/manual.sh
+```
+
+Manual mode stops the service, runs the interactive app with the same USB port assignments and restores a previously active service when the script exits normally. Press 1, 2 or 3 to switch and q to exit. Reconnect VLC after a service transition. If the SSH session dies, check the service and use `sudo systemctl start thunderbird2` if needed. Manual streams use the original network bindings outside the service IP policy.
+
+The three required capture interfaces are matched by the Pi 4 USB paths and vendor/product IDs in src/service_health.py. Keep each camera in its tested port. Swapping identical Arducams swaps their views. A missing or mismatched camera delays startup and prevents readiness. After 25 seconds of waiting the process exits and systemd retries after 5 seconds. Startup also requires buffers from all cameras and successful output submission. A camera silent for more than 4 seconds after readiness, a GStreamer error or a process failure triggers a full restart. A blocked main loop trips a 12-second watchdog. All viewers lose video during recovery. This does not detect frozen imagery with continuing buffers or guarantee receiver health.
+
+Install or update the unit after reviewing it and deploying matching source files:
+
+```bash
+cd ~
+sudo install -m 644 scripts/thunderbird2.service /etc/systemd/system/thunderbird2.service
+sudo systemctl daemon-reload
+sudo systemctl enable thunderbird2
+sudo systemctl restart thunderbird2
+```
+
+To return to manual-only operation, run `sudo systemctl disable --now thunderbird2` before launching `python3 src/main.py`.
+
 ### OS & Interfaces
 - **OS**: Raspberry Pi OS Bookworm
 - **Enable SPI**: For RS485 CAN HAT communication
@@ -29,14 +58,7 @@ ssh thunderbird2@thunderbird2.local
 
 ### Python Dependencies (System)
 
-First, enable passwordless sudo for the `thunderbird2` user. As `root` or via `sudo visudo`:
-
-```bash
-# Add to /etc/sudoers:
-thunderbird2 ALL=(ALL) NOPASSWD: ALL
-```
-
-Then install system packages:
+Install system packages using sudo:
 
 ```bash
 ssh thunderbird2@thunderbird2.local
@@ -123,6 +145,6 @@ python src/camera_detection.py --verbose  # Detect cameras & capabilities
 python3 src/camera_detection.py           # Verify cameras
 python3 src/main.py --config              # Print config
 python3 src/main.py --test                # Run self-tests
-python3 src/main.py                       # Run application
+bash scripts/manual.sh                    # Interactive mode on the Pi
 ```
 

@@ -21,6 +21,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(__file__))
 
 import config
+from service_health import Health, wait_for_devices
 from camera_manager import CameraManager
 from view_logic import ViewLogicEngine
 from output_manager import OutputManager
@@ -44,6 +45,9 @@ def setup_logging():
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
     
+    if "--service" in sys.argv:
+        return logger  # systemd captures stderr in the journal
+
     # File handler
     log_dir = config.LOG_DIR
     os.makedirs(log_dir, exist_ok=True)
@@ -63,8 +67,9 @@ logger = setup_logging()
 class ThunderBird2:
     """Main application controller."""
     
-    def __init__(self):
+    def __init__(self, service=False):
         """Initialize the application."""
+        self.service = service
         self.camera_manager = CameraManager()
         self.view_logic = ViewLogicEngine()
         self.output_manager = OutputManager()
@@ -85,6 +90,10 @@ class ThunderBird2:
         """
         logger.info("Setting up subsystems...")
         
+        gst = self.camera_manager.get_gst_manager()
+        if gst is not None:
+            gst.devices = wait_for_devices() if self.service else wait_for_devices(timeout=0)
+
         # Detect cameras
         if not self.camera_manager.detect_cameras():
             logger.error("Failed to detect cameras")
@@ -97,14 +106,13 @@ class ThunderBird2:
         # Update ViewLogicEngine with actual camera count
         self.view_logic = ViewLogicEngine(num_cameras=num_cameras)
         
-        # Setup keyboard input (POC and permanent manual override)
-        from view_logic import KeyboardInputReader
-        keyboard_reader = KeyboardInputReader(num_cameras=num_cameras)
-        self.view_logic.set_input_reader(keyboard_reader)
-        
+        if not self.service:
+            from view_logic import KeyboardInputReader
+            self.view_logic.set_input_reader(KeyboardInputReader(num_cameras=num_cameras))
+
         # Register callback for view changes
         self.view_logic.register_on_view_change(self._on_view_changed)
-        logger.info("View logic setup complete with keyboard input")
+        logger.info("Input mode: %s", "service (camera 1)" if self.service else "keyboard")
         
         # Setup output manager (creates encoders, streams)
         logger.info("Output manager initialized")
@@ -130,6 +138,11 @@ class ThunderBird2:
             raise RuntimeError("Camera pipeline failed to start")
         self.view_logic.start()
         self.output_manager.start()
+        if self.service:
+            for name in ("mjpeg", "rtsp"):
+                output = self.output_manager.outputs.get(name)
+                if output and (not output.is_running or not getattr(output, "gstreamer_available", True)):
+                    raise RuntimeError(f"{name} unavailable")
         
         if config.DETECTION_ENABLED:
             from object_detection import DetectionService
@@ -138,7 +151,7 @@ class ThunderBird2:
             self.detection.start()
         
         self.is_running = True
-        logger.info("ThunderBird2 started successfully")
+        logger.info("Waiting for video frames")
     
     def stop(self):
         """Stop the application gracefully."""
@@ -169,19 +182,22 @@ class ThunderBird2:
         
         try:
             frame_count = 0
-            loop_count = 0
+            health = Health()
+            gst = self.camera_manager.get_gst_manager()
             last_active_camera = None
             last_stats_time = time.time()
-            last_log_time = time.time()
+
             
             while self.is_running:
                 if getattr(self.view_logic.input_reader, "quit_requested", False):
                     break
-                loop_count += 1
+                if gst.failed:
+                    raise RuntimeError("GStreamer camera error")
+                health.update(gst.last_frames, False)
                 
                 try:
                     # Get active camera
-                    active_camera = self.view_logic.get_active_camera()
+                    active_camera = 0 if self.service else self.view_logic.get_active_camera()
                     
                     # If camera changed, switch it everywhere
                     if active_camera != last_active_camera:
@@ -206,6 +222,7 @@ class ThunderBird2:
                         config.DEFAULT_FPS
                     )
                     
+                    health.update(gst.last_frames, success)
                     if not success:
                         continue
                     frame_count += 1
@@ -229,6 +246,7 @@ class ThunderBird2:
             logger.info("Received interrupt signal")
         except Exception as e:
             logger.error(f"Error in main loop: {e}", exc_info=True)
+            raise
         finally:
             self.stop()
     
@@ -369,6 +387,7 @@ def main():
         help="Run self-tests and exit"
     )
     
+    parser.add_argument("--service", action="store_true", help="Headless systemd operation")
     args = parser.parse_args()
     
     if args.config:
@@ -380,7 +399,7 @@ def main():
         return 0
     
     # Run the application
-    app = ThunderBird2()
+    app = ThunderBird2(service=args.service)
     
     # Setup signal handlers
     setup_signal_handlers(app)

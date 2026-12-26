@@ -1,6 +1,13 @@
 # TODO
 
-## Next session — confirm MJPEG and cold-start behaviour
+## Next session — verify startup and recovery on the bench
+
+- [x] 26 December — Installed and enabled thunderbird2.service, verified three live inputs and automatic recovery after a simulated process hang. Tested keyboard switches and return to service via `bash scripts/manual.sh`. Windows verified MJPEG frames and RTSP discovery.
+- [x] Unit tests cover a late camera, stale unselected camera and no output progress. Pi hardware regression passed on both local receivers.
+- [x] 26 December — Pi reboot with hub powered. Service ready at 15.3 seconds with all three feeds, zero restarts. Windows FFmpeg decoded 10 frames each from MJPEG and RTSP over TCP. Logitech delivered about 15 fps.
+- [x] 26 December — Camera 3 unplugged for 34.5 s while viewing camera 1. All streams stopped. Second automatic restart restored all feeds 4.7 s after USB reappearance, with unchanged assignments. Owner reconnected VLC successfully.
+- [ ] Isolate individual camera failures so healthy views stay available. Indicate unavailable views explicitly and recover each returning camera without restarting the receivers.
+- [ ] Test physically delayed hub power and simultaneous power-up on the bench.
 
 Start here. Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.
 
@@ -9,7 +16,8 @@ Start here. Earlier checkmarks below record previous sessions. Recheck switching
 ### First task — follow the selected frame to the receiver
 
 - [x] Owner confirmed keys 1/2/3 change the picture in the VS Code terminal. About half a second of Wi-Fi delay observed on 1 and 2. Corrected yellow clipping and reduced JPEG errors in Pi tests. Both loopback receivers passed again at 25 fps.
-- [ ] Check both Arducams visually at 25 fps with movement, including after USB power cycling. Verify the colour defaults persist and check camera 3 for block artefacts.
+- [x] 26 Dec cold start at a93bdf5 confirmed unchanged USB assignments and Arducam controls (32 contrast, 64 saturation, 0 hue, automatic white balance). Loopback hardware switching and RTSP reconnect passed.
+- [x] Owner confirmed switching, good colour and similar perceived performance in VLC after powering the USB hub first and then the Pi. Post-boot loopback measured 15–16 fps on Logitech and about 23 fps on both Arducams despite 25 fps negotiation.
 
 - [x] 2026-12-26 — Windows and Pi aligned at 61d567a. Owner reported patchy video and no picture change with python3 src/main.py. Original loopback colour test measured 10.7 source fps on camera 1 and failed on camera 2. Further baseline timings unavailable.
 - [x] Removed obsolete Frame helper. Both validation scripts now run pytest. Windows passed 10 tests. Pi lacks pytest, so use the standalone checks below.
@@ -123,7 +131,7 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
 - [ ] Connect to Android head unit and test USB/RCA output
 
 ## Phase 3: Polish
-- [ ] Systemd service template (auto-start, restart on failure)
+- [x] Systemd service template (auto-start, restart on failure)
 - [ ] Safe shutdown handler (graceful cleanup)
 - [ ] Performance optimization (frame buffering, CPU pinning)
 - [ ] Logging and diagnostics dashboard

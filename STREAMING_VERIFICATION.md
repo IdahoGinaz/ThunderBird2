@@ -4,6 +4,10 @@
 
 The owner confirmed good switching, colours and expected playback smoothness in VLC on the Pi build based on 61d567a with local changes. The 25 fps figure is the configured capture rate. Both MJPEG and RTSP passed Pi loopback tests. Browser playback after the colour and frame-rate changes, sustained motion on camera 3 and USB power-cycle persistence remain open.
 
+### Cold start at a93bdf5
+
+On 26 December 2026 the owner powered the USB hub before the Pi. Camera assignments and Arducam colour controls persisted. The owner confirmed switching and colour in VLC with similar perceived performance. Browser retesting and sustained motion on camera 3 remain open. Simultaneous power-up was not tested.
+
 ## Historical MJPEG test
 
 **Date**: 2026-12-10  

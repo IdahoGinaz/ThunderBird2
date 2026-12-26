@@ -2,6 +2,8 @@
 
 Newest first. One or two lines each: what, why, date.
 
+- 2026-12-26 — Bind cameras by USB port and device type. Require all three sources for readiness and restart the pipeline on stalls. Use systemd notification and watchdog rather than a second supervisor. Manual development temporarily takes over the cameras.
+
 - 2026-12-26 — Revised 720p default to 25 fps across capture and RTSP. At 30 fps camera 3 gave 43 JPEG warnings in 60 samples with all USB feeds running and none alone. At 25 fps no warnings in 80 samples per camera. Recheck under motion.
 - 2026-12-26 — Restored Arducam contrast 32, saturation 64, hue 0 and automatic white balance on both units. Prior settings were 64, 100, −20/0 and manual 4500 K. Verified across stream restarts only.
 

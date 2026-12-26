@@ -11,6 +11,16 @@ Bluetooth Mini Keyboard and Dongle,
 1 * Logitech 720p USB camera.
 1 Bluetooth OBDII engine code reader.
 
+### Tested hub assignments (26 December 2026)
+
+| Key | USB path suffix | Device | Observed capture node |
+|---|---|---|---|
+| 1 | 1.2.3 | Logitech 046d:0825 | /dev/video0 |
+| 2 | 1.2.4.4.2 | Arducam 0c45:0261 | /dev/video2 |
+| 3 | 1.2.4.4.3 | Arducam 0c45:0261 | /dev/video6 |
+
+The app resolves index 0 on each physical path at startup. Moving the hub or changing Pi hardware may require updating src/service_health.py. Mounting roles are still unconfirmed.
+
 
 ## Parts
 | Part | Qty | Voltage / logic | Interface | Address / notes |

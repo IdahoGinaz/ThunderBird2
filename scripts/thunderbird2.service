@@ -1,0 +1,26 @@
+[Unit]
+Description=ThunderBird2 camera streams
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=thunderbird2
+Group=thunderbird2
+SupplementaryGroups=video
+WorkingDirectory=/home/thunderbird2
+ExecStart=/usr/bin/python3 -Bu src/main.py --service
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=50
+TimeoutStopSec=8
+WatchdogSec=12
+WatchdogSignal=SIGKILL
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+IPAddressDeny=any
+IPAddressAllow=localhost 192.168.178.0/24
+
+[Install]
+WantedBy=multi-user.target
