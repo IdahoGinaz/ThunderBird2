@@ -8,8 +8,11 @@
 - [x] 26 December — Camera 3 unplugged for 34.5 s while viewing camera 1. All streams stopped. Second automatic restart restored all feeds 4.7 s after USB reappearance, with unchanged assignments. Owner reconnected VLC successfully.
 - [x] Isolated capture pipelines deployed on top of 9e7f866. Simulated camera 2 EOS and delayed return with synthetic and USB inputs. MJPEG and RTSP remained connected through the warning, healthy selection and recovery. Confirmed automatic startup with all three feeds on service restart.
 - [x] Camera 2 physically unplugged while viewing camera 1. VLC stayed connected, 15 fps delivery continued and camera 2 returned 1.1 seconds after USB identification. Same process, zero restarts.
-- [ ] Physically unplug the selected camera and verify the numbered warning and automatic return to live video.
-- [ ] Test physically delayed hub power and simultaneous power-up on the bench.
+- [x] 26 December — Unplugged selected Logitech camera 1. VLC showed the warning and live video returned. Pi logs confirmed 12.35 s offline, recovery 1.20 s after USB identification, all three feeds active, same PID 641 and zero service restarts.
+- [x] 26 December — Simultaneous power-up test. New Pi boot confirmed. USB detected all cameras by 4.71 s, service started at 19.76 s and all feeds were active at 21.24 s with zero restarts. Windows decoded 10 frames each from MJPEG and RTSP over TCP.
+- [ ] Test delayed hub power separately.
+
+Recovery code is in Windows commit 0293ed6. The Pi last ran the matching edits over 9e7f866. Compare working files before pulling on the Pi.
 
 Start here. Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.
 
