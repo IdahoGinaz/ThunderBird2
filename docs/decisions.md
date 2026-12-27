@@ -2,6 +2,10 @@
 
 Newest first. One or two lines each: what, why, date.
 
+- 2026-12-27 — Render fresh filtered results on the selected JPEG before output so RTSP and MJPEG share the overlay. Bypass empty results and warning frames. Restore the previous main.py and object_detection.py from ~/overlay-test-1227/original/ on the Pi and restart the service to roll back.
+
+- 2026-12-27 — Bench Pi only: enable detection at 2 fps per Arducam. With streaming active the synthetic benchmark reached 7.2 inferences/s at 323% CPU against a target of 10/s. Keep repository defaults off. Pre-test config on Pi: ~/config.before-detection.20261227.
+
 - 2026-12-26 — Supersede all-input readiness after unplugging one Arducam stopped every stream. Independent USB workers retry per port. Serve an explicit unavailable image for the requested view. Keep systemd supervision for common failures.
 
 - 2026-12-26 — Bind cameras by USB port and device type. Require all three sources for readiness and restart the pipeline on stalls. Use systemd notification and watchdog rather than a second supervisor. Manual development temporarily takes over the cameras.

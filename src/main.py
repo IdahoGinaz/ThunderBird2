@@ -210,6 +210,9 @@ class ThunderBird2:
                         time.sleep(0.002)
                         continue
                     
+                    if self.detection and frame is not gst.warnings[active_camera]:
+                        frame = self.detection.annotate(active_camera, frame)
+
                     # Send frame to outputs
                     success = self.output_manager.send_frame(
                         frame,

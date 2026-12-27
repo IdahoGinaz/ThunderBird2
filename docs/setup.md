@@ -36,6 +36,8 @@ bash scripts/manual.sh
 
 Manual mode stops the service, runs the interactive app with the same USB port assignments and restores a previously active service when the script exits normally. Press 1, 2 or 3 to switch and q to exit. Reconnect VLC after a service transition. If the SSH session dies, check the service and use `sudo systemctl start thunderbird2` if needed. Manual streams use the original network bindings outside the service IP policy.
 
+For the detection bench test, connect VLC to `rtsp://192.168.178.103:8554/camera` after starting manual mode. Focus the SSH terminal and press 2 or 3 for yellow detection boxes and confidence percentages when a target is present. Press 1 for the unmarked Logitech view. No reconnect is needed between key presses.
+
 Each port in src/service_health.py gets its own GStreamer pipeline. The worker resolves the USB path and vendor/product IDs on every open. Keep each camera in its tested port. Swapping identical Arducams swaps their views. A missing or mismatched camera retries independently with a one-second pause. A selected missing camera produces a numbered warning JPEG (OpenCV and NumPy). Other cameras continue to capture. After initial startup a gap over one second marks a source stale. No automatic view substitution.
 
 Service readiness means video output has started, possibly with a warning image. Check `systemctl show thunderbird2 -p StatusText -p NRestarts` for actual camera availability. The watchdog still restarts the whole service for a hung main loop, a terminated capture worker or lost output progress. It cannot recognise frozen content with fresh buffers, guarantee viewer health or recover a permanently blocked driver call in one worker.

@@ -18,6 +18,7 @@ import os
 import sys
 import time
 import logging
+import math
 import threading
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Protocol
@@ -99,6 +100,39 @@ class AlertDebouncer:
         return self.active
 
 
+def draw_boxes(jpeg: bytes, detections: List[Detection]) -> bytes:
+    """Draw current model results on the selected JPEG for all receivers."""
+    import cv2
+    import numpy as np
+
+    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return jpeg
+    height, width = image.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    ink, accent = (20, 24, 20), (70, 240, 255)
+    for det in detections:
+        if not all(map(math.isfinite, det.box)):
+            continue
+        x1, y1, x2, y2 = (
+            round(max(0, min(1, v)) * (size - 1))
+            for v, size in zip(det.box, (width, height, width, height))
+        )
+        if x2 <= x1 or y2 <= y1:
+            continue
+        cv2.rectangle(image, (x1, y1), (x2, y2), ink, 5)
+        cv2.rectangle(image, (x1, y1), (x2, y2), accent, 3)
+        label = f"{det.label} {det.confidence:.0%}"
+        (tw, th), baseline = cv2.getTextSize(label, font, 0.75, 2)
+        w, h = tw + 16, th + baseline + 10
+        left = max(0, min(x1, width - w))
+        top = y1 - h if y1 >= h else y1
+        cv2.rectangle(image, (left, top), (left + w, top + h), accent, -1)
+        cv2.putText(image, label, (left + 8, top + th + 5), font, 0.75, ink, 2, cv2.LINE_AA)
+    ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    return encoded.tobytes() if ok else jpeg
+
+
 class DetectionWorker:
     """Background analyser. Feed frames with submit(); read state with get_state()."""
 
@@ -110,6 +144,7 @@ class DetectionWorker:
         self._last_run: Dict[int, float] = {}
         self._debounce: Dict[int, AlertDebouncer] = {}
         self._detections: Dict[int, List[Detection]] = {}
+        self._sample_times: Dict[int, float] = {}
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._running = False
@@ -129,7 +164,7 @@ class DetectionWorker:
     def submit(self, camera_id: int, frame) -> None:
         """Cheap and non-blocking; replaces any frame not yet analysed."""
         with self._lock:
-            self._latest[camera_id] = frame
+            self._latest[camera_id] = (frame, time.monotonic())
         self._wake.set()
 
     def get_state(self, camera_id: int) -> dict:
@@ -137,6 +172,13 @@ class DetectionWorker:
             deb = self._debounce.get(camera_id)
             return {"alert": bool(deb and deb.active),
                     "detections": list(self._detections.get(camera_id, []))}
+
+    def recent(self, camera_id: int) -> List[Detection]:
+        with self._lock:
+            sampled = self._sample_times.get(camera_id)
+            if sampled is None or time.monotonic() - sampled >= 1.0:
+                return []
+            return list(self._detections[camera_id])
 
     def _run(self):
         min_interval = 1.0 / config.DETECTION_FPS
@@ -146,14 +188,14 @@ class DetectionWorker:
             with self._lock:
                 pending = self._latest
                 self._latest = {}
-            for camera_id, frame in pending.items():
+            for camera_id, (frame, sampled) in pending.items():
                 now = time.monotonic()
                 if now - self._last_run.get(camera_id, 0.0) < min_interval:
                     continue
                 self._last_run[camera_id] = now
-                self._process(camera_id, frame)
+                self._process(camera_id, frame, sampled)
 
-    def _process(self, camera_id: int, frame) -> None:
+    def _process(self, camera_id: int, frame, sampled: float) -> None:
         try:
             found = filter_detections(self.backend.detect(frame),
                                       config.DETECTION_MIN_CONFIDENCE,
@@ -168,6 +210,7 @@ class DetectionWorker:
             before = deb.active
             after = deb.update(bool(found))
             self._detections[camera_id] = found
+            self._sample_times[camera_id] = sampled
         if after != before and self.on_alert_change:
             self.on_alert_change(camera_id, after, found)
 
@@ -203,6 +246,18 @@ class DetectionService:
             self._thread.join(timeout=config.SHUTDOWN_TIMEOUT)
         if self.worker:
             self.worker.stop()
+
+    def annotate(self, camera_id: int, jpeg: bytes) -> bytes:
+        if not self.worker or camera_id not in config.DETECTION_CAMERA_ROLES:
+            return jpeg
+        results = self.worker.recent(camera_id)
+        if not results:
+            return jpeg
+        try:
+            return draw_boxes(jpeg, results)
+        except Exception:
+            logger.exception("Overlay failed for camera %s, passing original JPEG", camera_id)
+            return jpeg
 
     def _poll(self):
         interval = 1.0 / config.DETECTION_FPS

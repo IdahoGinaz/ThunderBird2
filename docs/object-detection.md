@@ -1,11 +1,15 @@
-# Object detection (pre-work)
+# Object detection and video overlays
 
 Goal: warn about people/vehicles/cyclists in the side-mirror cameras (blind spots). Off by default (`config.DETECTION_ENABLED = False`); with it off, the pipeline is unchanged.
 
 ## How it works
 - `camera_manager.py`: when enabled, each mirror camera gets an extra tee branch: leaky queue → 5 fps → 640x360 BGR → `appsink` (`drop=true`). A slow detector can't stall display/RTSP.
 - `object_detection.py`: `DetectionService` polls the taps → `DetectionWorker` (own thread, latest-frame-only) → backend → class/confidence filter → per-camera debounce (`DETECTION_CONFIRM_FRAMES` / `DETECTION_CLEAR_FRAMES`) → `on_alert_change` callback.
-- `main.py`: callback currently only logs. Overlay / auto-switch to the alerting camera is a later step.
+- `main.py` logs debounced alerts. For the selected Arducam, fresh filtered detections appear as yellow boxes with class and confidence on MJPEG and RTSP. A miss clears the box immediately. Results expire one second after sampling, so boxes can blink or lag a moving object. Camera 1 and unavailable frames remain unmarked. No automatic switching.
+
+### Bench check, 27 December 2026
+
+The Pi has detection enabled at 2 fps per Arducam. Repository defaults remain disabled. Use [manual mode](setup.md) to view cameras 2 and 3. Windows FFmpeg over RTSP/TCP received distinct views for 1 → 2 → 3 → 1 before and after deployment. Both Arducams reported people and showed the overlay colour at roughly 25 video fps, with some gaps in the markings. Physical side assignment remains unverified. This is a bench diagnostic.
 - All tunables are in the `OBJECT DETECTION` section of `src/config.py`.
 
 ## Model

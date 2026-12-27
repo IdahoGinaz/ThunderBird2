@@ -49,3 +49,25 @@ def test_worker_reports_alert_and_drops_stale_frames(monkeypatch):
     assert events == [(1, True)]
     assert worker.get_state(1)["alert"] is True
     assert worker.get_state(2)["alert"] is False
+
+
+def test_overlay_scope_expiry_and_clear(monkeypatch):
+    import object_detection as od
+
+    class Fake:
+        def detect(self, frame):
+            return frame
+
+    service = od.DetectionService(None, backend=Fake())
+    monkeypatch.setattr(od, "draw_boxes", lambda jpeg, results: b"marked")
+    monkeypatch.setattr(od.time, "monotonic", lambda: 10.0)
+    hit = [Detection("person", 0.92, (0, 0, 1, 1))]
+    service.worker._process(1, hit, 9.5)
+    assert service.annotate(1, b"raw") == b"marked"
+    assert service.annotate(2, b"raw") == b"raw"
+    assert service.annotate(0, b"raw") == b"raw"
+    service.worker._process(1, [], 9.8)
+    assert service.annotate(1, b"raw") == b"raw"
+    monkeypatch.setattr(od.time, "monotonic", lambda: 12.0)
+    service.worker._process(2, hit, 10.9)
+    assert service.annotate(2, b"raw") == b"raw"

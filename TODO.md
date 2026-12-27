@@ -143,8 +143,13 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
 - [ ] Object detection (future)
   - [x] Pre-work: config, gated detection taps, worker/debounce, tests (see docs/object-detection.md)
   - [x] MobileNet-SSD chosen; download + benchmark scripts added
-  - [ ] Run benchmark on Pi, confirm left/right camera order, enable
-  - [ ] On-screen alert / auto-switch on detection (side mirrors first)
+  - [x] 27 December — Benchmark MobileNet-SSD on the Pi and enable log-only detection on both Arducams at 2 fps each. Person alert and clear observed on LEFT_MIRROR.
+  - [x] 27 December — Both mirror feeds raised person alerts at 20:45:09 NZDT with the owner reporting presence. LEFT_MIRROR cleared at 20:46:38 and RIGHT_MIRROR at 20:46:42. Video held at 15 fps.
+  - [ ] Check earlier RIGHT_MIRROR bus and bicycle labels against a controlled scene for possible false positives.
+  - [ ] Confirm physical left/right camera order against the alert log.
+  - [x] 27 December — Deploy boxes and confidence labels. Windows RTSP switching passed 1 → 2 → 3 → 1 before and after deployment.
+  - [ ] Investigate intermittent boxes on moving targets and verify physical camera sides.
+  - [ ] Auto-switch on detection (side mirrors first)
 
 ## Ideas / maybe
 - [ ] Dashboard options for other information from OBDII sensor.
