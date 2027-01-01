@@ -1,6 +1,16 @@
 # TODO
 
-## Next session — verify startup and recovery on the bench
+## Next session — improve detection before automatic switching
+
+27 December 2026 — Owner confirmed RTSP camera selection and live overlays worked well on the bench. Preserve this behaviour when retesting.
+
+1. [ ] Smooth flickering boxes. Check moving and stationary targets, then verify boxes clear promptly when a target leaves.
+2. [ ] Reduce false positives. Recheck the earlier RIGHT_MIRROR bus and bicycle labels in a controlled scene and verify person detection still works.
+3. [ ] Confirm physical left/right assignments. Test one Arducam at a time and match keys 2 and 3 to the RTSP picture and alert log.
+
+Keep switching manual until all three checks pass.
+
+## Startup and recovery bench results
 
 - [x] 26 December — Installed and enabled thunderbird2.service, verified three live inputs and automatic recovery after a simulated process hang. Tested keyboard switches and return to service via `bash scripts/manual.sh`. Windows verified MJPEG frames and RTSP discovery.
 - [x] Unit tests cover a late camera, stale unselected camera and no output progress. Pi hardware regression passed on both local receivers.
@@ -14,7 +24,7 @@
 
 Recovery code is in Windows commit 0293ed6. The Pi last ran the matching edits over 9e7f866. Compare working files before pulling on the Pi.
 
-Start here. Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.
+Earlier checkmarks below record previous sessions. Recheck switching and tests against the current revision before relying on those results.
 
 **Keep RTSP, MJPEG, RCA and USB DVR available as independent options.** The Android head unit is unavailable. Use simulated feeds and available receivers now. Defer head unit compatibility tests and any choice of primary output. RCA and USB DVR are currently placeholders.
 
@@ -140,15 +150,12 @@ Raspberry Pi continuously captures from 3 USB cameras, switches views based on t
 - [ ] Safe shutdown handler (graceful cleanup)
 - [ ] Performance optimization (frame buffering, CPU pinning)
 - [ ] Logging and diagnostics dashboard
-- [ ] Object detection (future)
+- [ ] Object detection (see next session priorities above)
   - [x] Pre-work: config, gated detection taps, worker/debounce, tests (see docs/object-detection.md)
   - [x] MobileNet-SSD chosen; download + benchmark scripts added
   - [x] 27 December — Benchmark MobileNet-SSD on the Pi and enable log-only detection on both Arducams at 2 fps each. Person alert and clear observed on LEFT_MIRROR.
   - [x] 27 December — Both mirror feeds raised person alerts at 20:45:09 NZDT with the owner reporting presence. LEFT_MIRROR cleared at 20:46:38 and RIGHT_MIRROR at 20:46:42. Video held at 15 fps.
-  - [ ] Check earlier RIGHT_MIRROR bus and bicycle labels against a controlled scene for possible false positives.
-  - [ ] Confirm physical left/right camera order against the alert log.
   - [x] 27 December — Deploy boxes and confidence labels. Windows RTSP switching passed 1 → 2 → 3 → 1 before and after deployment.
-  - [ ] Investigate intermittent boxes on moving targets and verify physical camera sides.
   - [ ] Auto-switch on detection (side mirrors first)
 
 ## Ideas / maybe
